@@ -21,13 +21,19 @@ jobs:
         run: |
           brew install ldid dpkg
 
-      - name: Install Theos and patched iOS 16.5 SDK
+      - name: Install Theos and extract PrivateFramework link stubs
         run: |
           git clone --recursive --depth 1 --shallow-submodules https://github.com/theos/theos.git "$THEOS"
           "$THEOS/bin/install-sdk" latest
-          ls -la "$THEOS/sdks/iPhoneOS16.5.sdk/System/Library/PrivateFrameworks/AssistantServices.framework"
-          ls -la "$THEOS/sdks/iPhoneOS16.5.sdk/System/Library/PrivateFrameworks/SAObjects.framework"
-          ls -la "$THEOS/sdks/iPhoneOS16.5.sdk/System/Library/PrivateFrameworks/ControlCenterUIKit.framework"
+          mkdir -p "$THEOS/lib/private-stubs"
+          SDK16="$THEOS/sdks/iPhoneOS16.5.sdk"
+          cp -R "$SDK16/System/Library/PrivateFrameworks/AssistantServices.framework" "$THEOS/lib/private-stubs/"
+          cp -R "$SDK16/System/Library/PrivateFrameworks/SAObjects.framework" "$THEOS/lib/private-stubs/"
+          cp -R "$SDK16/System/Library/PrivateFrameworks/ControlCenterUIKit.framework" "$THEOS/lib/private-stubs/"
+          cp "$SDK16/usr/lib/libMobileGestalt.tbd" "$THEOS/lib/private-stubs/"
+          # Remove 16.5 SDK so Theos uses Xcode's Swift-matching native SDK while linking private TBDs from private-stubs
+          rm -rf "$SDK16"
+          ls -la "$THEOS/lib/private-stubs"
 
       - name: Cache Orion CLI build
         uses: actions/cache@v4
@@ -39,7 +45,7 @@ jobs:
         run: |
           git clone --depth 1 https://github.com/ginsudev/Comet.git /tmp/Comet
           cd /tmp/Comet
-          make ROOTLESS=1 TARGET=iphone:clang:16.5:14.0 FINALPACKAGE=1 stage
+          make ROOTLESS=1 TARGET=iphone:clang:latest:14.0 FINALPACKAGE=1 stage
           mkdir -p "$THEOS/lib/iphone/rootless"
           COMET_FW=$(find /tmp/Comet/.theos/obj -name "Comet.framework" -type d | head -n 1)
           cp -R "$COMET_FW" "$THEOS/lib/iphone/rootless/"

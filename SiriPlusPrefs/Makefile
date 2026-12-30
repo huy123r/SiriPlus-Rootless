@@ -1,4 +1,4 @@
-TARGET := iphone:clang:16.5:14.0
+TARGET := iphone:clang:latest:14.0
 ARCHS = arm64 arm64e
 
 include $(THEOS)/makefiles/common.mk
@@ -11,6 +11,7 @@ SiriPlusPrefs_FRAMEWORKS = UIKit SwiftUI Combine
 SiriPlusPrefs_EXTRA_FRAMEWORKS = Comet
 SiriPlusPrefs_LIBRARIES = MobileGestalt
 SiriPlusPrefs_CFLAGS = -fobjc-arc -ISources/SiriPlusPrefsC
+SiriPlusPrefs_LDFLAGS = -L$(THEOS)/lib/private-stubs
 SiriPlusPrefs_SWIFTFLAGS = -import-objc-header Sources/SiriPlusPrefsC/ObjCBridge.h
 
 include $(THEOS_MAKE_PATH)/bundle.mk
