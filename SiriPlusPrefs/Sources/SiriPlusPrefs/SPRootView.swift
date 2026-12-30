@@ -1,0 +1,338 @@
+import SwiftUI
+
+private enum SPRootAlert: Int, Identifiable {
+    case welcome
+    case apiKeyInfo
+    case contextInfo
+    case customInstructionsInfo
+    case temperatureInfo
+    case resetConfirmation
+
+    var id: Int { rawValue }
+}
+
+struct SPRootView: View {
+    @ObservedObject var preferences = SPPreferenceStorage.shared
+    @State private var activeAlert: SPRootAlert?
+    @State private var showTutorialSheet = false
+
+    private var temperatureIcon: String {
+        if preferences.temperature <= 0.3 {
+            return "thermometer.snowflake"
+        } else if preferences.temperature > 0.7 {
+            return "thermometer.sun"
+        } else {
+            return "thermometer"
+        }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                // Enable / Disable Tweak
+                SPToggleView(isOn: $preferences.tweakEnabled) {
+                    HStack {
+                        Image(systemName: "power")
+                        Text("Enable SiriPlus")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Image(systemName: preferences.tweakEnabled ? "checkmark.circle" : "xmark.circle")
+                            .foregroundColor(preferences.tweakEnabled ? .green : .red)
+                    }
+                }
+
+                // Backend & Provider Selection Card
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Image(systemName: "cpu")
+                        Text("Backend")
+                            .fontWeight(.semibold)
+                    }
+
+                    Picker("Backend", selection: $preferences.selectedBackend) {
+                        Text("API Key (Free / Own)").tag("Advanced")
+                        Text("Managed").tag("Managed")
+                    }
+                    .pickerStyle(SegmentedPickerStyle())
+                    .onChange(of: preferences.selectedBackend) { newValue in
+                        if newValue == "Advanced" && !preferences.welcomeAlertShown {
+                            preferences.welcomeAlertShown = true
+                            activeAlert = .welcome
+                        }
+                    }
+
+                    if preferences.selectedBackend == "Advanced" {
+                        Divider()
+
+                        HStack {
+                            Text("AI Provider")
+                            Spacer()
+                            Picker(preferences.selectedAI, selection: $preferences.selectedAI) {
+                                Text("Gemini (Free)").tag("Gemini")
+                                Text("Groq (Free)").tag("Groq")
+                                Text("OpenRouter (Free)").tag("OpenRouter")
+                                Text("ChatGPT (OpenAI)").tag("ChatGPT")
+                                Text("Custom OpenAI API").tag("Custom")
+                            }
+                            .pickerStyle(MenuPickerStyle())
+                        }
+
+                        Divider()
+
+                        modelSelectorView()
+                    }
+                }
+                .modifier(SPElementStyle())
+
+                // API Key Card (shown in Advanced mode)
+                if preferences.selectedBackend == "Advanced" {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Image(systemName: "key")
+                            Text("\(preferences.selectedAI) API Key")
+                                .fontWeight(.semibold)
+                            Spacer()
+                            Button(action: { activeAlert = .apiKeyInfo }) {
+                                Image(systemName: "info.circle")
+                                    .foregroundColor(.blue)
+                            }
+                        }
+
+                        SecureField(
+                            preferences.selectedAI == "Custom" ? "Optional for local servers" : "Required",
+                            text: $preferences.apiKey
+                        )
+                        .textFieldStyle(RoundedBorderTextFieldStyle())
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6)
+                                .stroke(
+                                    (preferences.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && preferences.selectedAI != "Custom")
+                                        ? Color.red : Color.clear,
+                                    lineWidth: 2
+                                )
+                        )
+                    }
+                    .modifier(SPElementStyle())
+                }
+
+                // Context Length Slider (shown in Advanced mode)
+                if preferences.selectedBackend == "Advanced" {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Image(systemName: "bubble.left.and.bubble.right")
+                            Text(String(format: "Context length: %d", Int(preferences.contextLength)))
+                                .fontWeight(.semibold)
+                            Spacer()
+                            Button(action: { activeAlert = .contextInfo }) {
+                                Image(systemName: "info.circle")
+                                    .foregroundColor(.blue)
+                            }
+                        }
+
+                        Slider(value: $preferences.contextLength, in: 512.0...8192.0, step: 512.0)
+                    }
+                    .modifier(SPElementStyle())
+                }
+
+                // Custom Instructions Card
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Image(systemName: "text.book.closed")
+                        Text("Custom Instructions")
+                            .fontWeight(.semibold)
+                        Spacer()
+                        Button(action: { activeAlert = .customInstructionsInfo }) {
+                            Image(systemName: "info.circle")
+                                .foregroundColor(.blue)
+                        }
+                    }
+
+                    TextField("Optional", text: $preferences.customInstructions)
+                        .textFieldStyle(RoundedBorderTextFieldStyle())
+                }
+                .modifier(SPElementStyle())
+
+                // Temperature Slider Card
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Image(systemName: temperatureIcon)
+                        Text(String(format: "Temperature: %.1f", preferences.temperature))
+                            .fontWeight(.semibold)
+                        Spacer()
+                        Button(action: { activeAlert = .temperatureInfo }) {
+                            Image(systemName: "info.circle")
+                                .foregroundColor(.blue)
+                        }
+                    }
+
+                    Slider(value: $preferences.temperature, in: 0.0...1.0, step: 0.1)
+                }
+                .modifier(SPElementStyle())
+
+                // Functions Navigation
+                NavigationLink(destination: SPFunctionView(preferences: preferences)) {
+                    HStack {
+                        Image(systemName: "wrench.and.screwdriver")
+                        Text("Functions")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Image(systemName: "chevron.right")
+                            .foregroundColor(.secondary)
+                    }
+                    .modifier(SPElementStyle())
+                }
+
+                // Reset Chat Context Button
+                Button(action: {
+                    SPNotificationManager.postNotification(name: "com.uckermark.siriplus/reset")
+                    activeAlert = .resetConfirmation
+                }) {
+                    HStack {
+                        Image(systemName: "wand.and.stars")
+                        Text("Reset chat context")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .modifier(SPElementStyle())
+                }
+
+                // Credits Navigation
+                NavigationLink(destination: SPCreditsView()) {
+                    HStack {
+                        Image(systemName: "person.3")
+                        Text("Credits")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Image(systemName: "chevron.right")
+                            .foregroundColor(.secondary)
+                    }
+                    .modifier(SPElementStyle())
+                }
+            }
+            .padding(.all)
+        }
+        .sheet(isPresented: $showTutorialSheet) {
+            APIKeyTutorialView()
+        }
+        .alert(item: $activeAlert) { alert in
+            switch alert {
+            case .welcome:
+                return Alert(
+                    title: Text("Using a custom API key"),
+                    message: Text("To use a mode different from Managed, you need to provide an API key for accessing the AI models directly.\nIf you're unsure how to obtain an API key, don't worry!\nSimply tap on the info icon next to the API key field for more guidance."),
+                    dismissButton: .default(Text("OK"))
+                )
+            case .apiKeyInfo:
+                return Alert(
+                    title: Text("API Key"),
+                    message: Text("An API key is a unique identifier that allows you to access services or data from a provider's API. \nTo use SiriPlus you need to get an API key from one of the supported APIs."),
+                    primaryButton: .default(Text("API Key Tutorial")) {
+                        showTutorialSheet = true
+                    },
+                    secondaryButton: .cancel(Text("Close"))
+                )
+            case .contextInfo:
+                return Alert(
+                    title: Text("Context length"),
+                    message: Text("Adjusting this slider changes how much of the conversation history the AI considers.\n\nShorter context: Focused on recent conversation.\nLonger context: Considers more of the conversation.\n\nThe whole conversation will have about 0.75 times the amount of words as it has tokens."),
+                    dismissButton: .default(Text("OK"))
+                )
+            case .customInstructionsInfo:
+                return Alert(
+                    title: Text("Custom Instructions"),
+                    message: Text("Define who the AI responds as and how it should answer:\n\nRespond As: Choose the persona or character the AI should embody.\n\nAnswer Style: Specify how the AI should reply.\n\nExample: \"You are Albert Einstein, a brilliant physicist known for your groundbreaking theories. You respond in precise and scientific language.\""),
+                    dismissButton: .default(Text("OK"))
+                )
+            case .temperatureInfo:
+                return Alert(
+                    title: Text("Temperature"),
+                    message: Text("Lower values for temperature result in more predictable responses, while higher values generate more creative results."),
+                    dismissButton: .default(Text("OK"))
+                )
+            case .resetConfirmation:
+                return Alert(
+                    title: Text("Chat Reset"),
+                    message: Text("Conversation history has been cleared."),
+                    dismissButton: .default(Text("OK"))
+                )
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func modelSelectorView() -> some View {
+        switch preferences.selectedAI {
+        case "Gemini":
+            providerModelEditor(
+                presets: SPPreferenceStorage.geminiModels,
+                binding: $preferences.geminiModel,
+                placeholder: "e.g. gemini-3.5-flash-lite"
+            )
+        case "Groq":
+            providerModelEditor(
+                presets: SPPreferenceStorage.groqModels,
+                binding: $preferences.groqModel,
+                placeholder: "e.g. llama-3.3-70b-versatile"
+            )
+        case "OpenRouter":
+            providerModelEditor(
+                presets: SPPreferenceStorage.openRouterModels,
+                binding: $preferences.openRouterModel,
+                placeholder: "e.g. openrouter/free"
+            )
+        case "ChatGPT":
+            providerModelEditor(
+                presets: SPPreferenceStorage.chatGPTModels,
+                binding: $preferences.gptModel,
+                placeholder: "e.g. gpt-4o-mini"
+            )
+        default: // "Custom"
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Base URL (OpenAI-compatible)")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                TextField("https://api.cerebras.ai/v1", text: $preferences.customBaseURL)
+                    .textFieldStyle(RoundedBorderTextFieldStyle())
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+
+                Text("Model ID")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                TextField("e.g. llama3.1-8b", text: $preferences.customModel)
+                    .textFieldStyle(RoundedBorderTextFieldStyle())
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            }
+        }
+    }
+
+    private func providerModelEditor(presets: [String], binding: Binding<String>, placeholder: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Model")
+                Spacer()
+                Menu {
+                    ForEach(presets, id: \.self) { preset in
+                        Button(action: { binding.wrappedValue = preset }) {
+                            if binding.wrappedValue == preset {
+                                Label(preset, systemImage: "checkmark")
+                            } else {
+                                Text(preset)
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("Presets")
+                        Image(systemName: "chevron.up.chevron.down")
+                    }
+                    .foregroundColor(.blue)
+                }
+            }
+
+            TextField(placeholder, text: binding)
+                .textFieldStyle(RoundedBorderTextFieldStyle())
+                .autocapitalization(.none)
+                .disableAutocorrection(true)
+        }
+    }
+}

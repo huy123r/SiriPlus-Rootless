@@ -1,0 +1,52 @@
+name: Build SiriPlus (Rootless)
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+
+    env:
+      THEOS: /Users/runner/theos
+      THEOS_PACKAGE_SCHEME: rootless
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          brew install ldid dpkg
+
+      - name: Install Theos and patched iOS SDK
+        run: |
+          git clone --recursive --depth 1 --shallow-submodules https://github.com/theos/theos.git "$THEOS"
+          "$THEOS/bin/install-sdk" latest
+          ls -la "$THEOS/sdks"
+          ls -la "$THEOS/lib/iphone/rootless" || true
+
+      - name: Build and install Comet.framework (rootless)
+        run: |
+          git clone --depth 1 https://github.com/ginsudev/Comet.git /tmp/Comet
+          cd /tmp/Comet
+          make ROOTLESS=1 TARGET=iphone:clang:latest:14.0 FINALPACKAGE=1 stage
+          mkdir -p "$THEOS/lib/iphone/rootless"
+          COMET_FW=$(find /tmp/Comet/.theos/obj -name "Comet.framework" -type d | head -n 1)
+          echo "Found Comet.framework at: $COMET_FW"
+          ls -la "$COMET_FW/Modules/Comet.swiftmodule" || true
+          cp -R "$COMET_FW" "$THEOS/lib/iphone/rootless/"
+          cp -R "$COMET_FW" "$THEOS/lib/"
+
+      - name: Build SiriPlus Rootless .deb
+        run: |
+          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
+          ls -la packages/
+
+      - name: Upload .deb artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SiriPlus-Rootless-deb
+          path: packages/*.deb
