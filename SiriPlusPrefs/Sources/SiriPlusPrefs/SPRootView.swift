@@ -81,12 +81,32 @@ struct SPRootView: View {
                                 Text("Giọng đọc")
                                 Spacer()
                                 Picker(preferences.ttsEngine, selection: $preferences.ttsEngine) {
+                                    Text("Nữ trẻ trung, nhẹ nhàng (Miễn phí, mọi key)").tag("YoungFemale")
+                                    Text("Nữ Studio Gemini (Dùng key Gemini)").tag("GeminiFemale")
+                                    Text("Google Tiếng Việt tự nhiên (Nguyên bản)").tag("Google")
                                     Text("J.A.R.V.I.S. Nam trầm (Miễn phí, mọi key)").tag("JarvisDSP")
-                                    Text("J.A.R.V.I.S. Gemini Studio (Dùng key Gemini)").tag("JarvisGemini")
-                                    Text("Google Tiếng Việt tự nhiên (Nữ)").tag("Google")
+                                    Text("J.A.R.V.I.S. Nam Studio Gemini").tag("JarvisGemini")
                                     Text("iOS Offline (Linh)").tag("iOS")
                                 }
                                 .pickerStyle(MenuPickerStyle())
+                            }
+
+                            if preferences.ttsEngine == "GeminiFemale" {
+                                HStack {
+                                    Text("Giọng nữ Gemini")
+                                    Spacer()
+                                    Picker(preferences.geminiTTSVoice, selection: $preferences.geminiTTSVoice) {
+                                        Text("Aoede (Trẻ trung, nhẹ nhàng)").tag("Aoede")
+                                        Text("Leda (Mềm mại, êm tai)").tag("Leda")
+                                        Text("Kore (Dịu dàng, thanh lịch)").tag("Kore")
+                                        Text("Zephyr (Trong trẻo, tươi tắn)").tag("Zephyr")
+                                    }
+                                    .pickerStyle(MenuPickerStyle())
+                                }
+                                TextField("gemini-2.5-flash-preview-tts", text: $preferences.geminiTTSModel)
+                                    .textFieldStyle(RoundedBorderTextFieldStyle())
+                                    .autocapitalization(.none)
+                                    .disableAutocorrection(true)
                             }
 
                             if preferences.ttsEngine == "JarvisGemini" {
@@ -104,6 +124,15 @@ struct SPRootView: View {
                                     .textFieldStyle(RoundedBorderTextFieldStyle())
                                     .autocapitalization(.none)
                                     .disableAutocorrection(true)
+                            }
+
+                            if preferences.ttsEngine == "YoungFemale" {
+                                HStack {
+                                    Image(systemName: "tuningfork")
+                                    Text(String(format: "Độ trong trẻo giọng nữ: +%.0f cents", preferences.femalePitchCents))
+                                        .font(.subheadline)
+                                }
+                                Slider(value: $preferences.femalePitchCents, in: 0.0...160.0, step: 10.0)
                             }
 
                             if preferences.ttsEngine == "JarvisDSP" {

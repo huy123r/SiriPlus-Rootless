@@ -89,32 +89,80 @@ enum SiriPlusEngine {
             }
         }
 
+        let settings = PreferenceManager.shared.preferences
+
+        // Fast deterministic Vietnamese intent router for direct app launch & live weather
+        // (zero latency, handles STT phonetic quirks, and guarantees weather NEVER misfires open_maps!)
+        if imageData == nil && fileAttachment == nil && !stripped.isEmpty {
+            if let direct = SiriPlusFunctions.detectDirectIntent(from: stripped, settings: settings) {
+                switch direct {
+                case .openApp(let bundleID, let displayName):
+                    var opened = false
+                    let launch = { opened = ObjCBridge.openApplication(withBundleID: bundleID) }
+                    if Thread.isMainThread { launch() } else { DispatchQueue.main.sync(execute: launch) }
+                    let reply: String
+                    if opened {
+                        SiriPlusOverlayManager.shared.dismissPanelIfOpen()
+                        reply = settings.jarvisPersona ? "Thưa ngài, tôi đang mở \(displayName)." : "Đã mở \(displayName) cho bạn."
+                    } else {
+                        reply = "Không thể mở \(displayName) (\(bundleID))."
+                    }
+                    if settings.brainMemoryAllowed {
+                        JarvisBrain.shared.appendHistory(role: "user", text: stripped)
+                        JarvisBrain.shared.appendHistory(role: "assistant", text: reply)
+                    }
+                    return reply
+
+                case .weather(let city):
+                    let weatherData = SiriPlusFunctions.getWeather(city: city)
+                    let reply: String
+                    if let followUp = try? requestTextCompletion(
+                        message: "Câu hỏi của người dùng: \(stripped)\n[Dữ liệu thời tiết thực tế]\n\(weatherData)\nHãy trả lời ngắn gọn, tự nhiên, dễ nghe bằng tiếng Việt (không gọi công cụ nào khác).",
+                        role: "user",
+                        allowFunctions: false
+                    ), let text = followUp.text, !text.isEmpty {
+                        reply = text
+                    } else {
+                        reply = weatherData
+                    }
+                    if settings.brainMemoryAllowed {
+                        JarvisBrain.shared.appendHistory(role: "user", text: stripped)
+                        JarvisBrain.shared.appendHistory(role: "assistant", text: reply)
+                    }
+                    return reply
+                }
+            }
+        }
+
         do {
             let result: AICompletionResult
             if let imageData = imageData {
                 result = try requestVisionCompletion(prompt: finalPrompt, imageData: imageData)
             } else {
-                guard !finalPrompt.isEmpty else { return "Thưa ngài, tôi chưa nhận được nội dung câu hỏi." }
+                guard !finalPrompt.isEmpty else { return "Tôi chưa nhận được nội dung câu hỏi." }
                 result = try requestTextCompletion(message: finalPrompt, role: "user", allowFunctions: true)
             }
             let reply = resolveCompletion(result, depth: 0)
-            if PreferenceManager.shared.preferences.brainMemoryAllowed {
+            if settings.brainMemoryAllowed {
                 let userLabel = stripped.isEmpty ? (fileAttachment?.name ?? "[Ảnh]") : stripped
                 JarvisBrain.shared.appendHistory(role: "user", text: userLabel)
                 JarvisBrain.shared.appendHistory(role: "assistant", text: reply)
             }
             return reply
         } catch {
-            let model = PreferenceManager.shared.preferences.getModel()
+            let model = settings.getModel()
             return "\(model): \(error.localizedDescription)"
         }
     }
 
     static func runVietnameseVoice(audioData: Data, imageData: Data? = nil, fileAttachment: (name: String, content: String)? = nil) -> (transcript: String?, reply: String) {
-        let activeBackend = PreferenceManager.shared.preferences.getModel()
+        let settings = PreferenceManager.shared.preferences
+        let activeBackend = settings.getModel()
 
         do {
-            if activeBackend == "Gemini" {
+            // Prefer Groq Whisper-large-v3 when available for deterministic transcript visibility + direct intent routing
+            let useGeminiAudioDirectly = (activeBackend == "Gemini") || (settings.apiKey(for: "Groq").isEmpty && settings.apiKey(for: "ChatGPT").isEmpty && !settings.apiKey(for: "Gemini").isEmpty)
+            if useGeminiAudioDirectly {
                 var promptHint = ""
                 if let file = fileAttachment {
                     promptHint = "[Nội dung tệp đính kèm: \(file.name)]\n\(file.content)\n\nNghe yêu cầu bằng giọng nói tiếng Việt trong tệp âm thanh và trả lời dựa trên tệp đính kèm."
@@ -127,7 +175,7 @@ enum SiriPlusEngine {
                     allowFunctions: true
                 )
                 let reply = resolveCompletion(result, depth: 0)
-                if PreferenceManager.shared.preferences.brainMemoryAllowed {
+                if settings.brainMemoryAllowed {
                     JarvisBrain.shared.appendHistory(role: "user", text: "[Lệnh thoại Tiếng Việt]")
                     JarvisBrain.shared.appendHistory(role: "assistant", text: reply)
                 }
@@ -136,7 +184,7 @@ enum SiriPlusEngine {
                 let rawTranscript = try ChatGPTAPI.shared.transcribeAudio(audioData: audioData, filename: "voice.wav", mimeType: "audio/wav")
                 let transcript = stripWakeWord(from: rawTranscript)
                 guard !transcript.isEmpty else {
-                    return (nil, "Thưa ngài, tôi chưa nghe rõ lời nói. Ngài vui lòng thử lại.")
+                    return (nil, "Tôi chưa nghe rõ lời nói. Bạn vui lòng nói rõ và gần micro hơn một chút nhé.")
                 }
                 let reply = runTextPrompt(transcript, imageData: imageData, fileAttachment: fileAttachment)
                 return (transcript, reply)

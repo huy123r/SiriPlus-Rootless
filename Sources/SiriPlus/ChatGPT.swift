@@ -65,29 +65,30 @@ final class ChatGPTAPI {
         )
     }
 
-    // Free Vietnamese Whisper STT on Groq (whisper-large-v3-turbo) or OpenAI (whisper-1) with Vietnamese vocabulary prompt
+    // Full Vietnamese Whisper v3 STT on Groq (whisper-large-v3, 32-layer decoder) or OpenAI (whisper-1)
     func transcribeAudio(audioData: Data, filename: String = "voice.wav", mimeType: String = "audio/wav") throws -> String {
         let settings = PreferenceManager.shared.preferences
         let endpoint: String
         let model: String
+        let activeKey: String
 
-        switch settings.selectedAI {
-        case "Groq":
+        if settings.selectedAI == "Groq" || (settings.selectedAI != "ChatGPT" && !settings.apiKey(for: "Groq").isEmpty) {
             endpoint = "https://api.groq.com/openai/v1/audio/transcriptions"
-            model = "whisper-large-v3-turbo"
-        case "ChatGPT":
+            model = "whisper-large-v3"
+            activeKey = settings.apiKey(for: "Groq")
+        } else if settings.selectedAI == "ChatGPT" || !settings.apiKey(for: "ChatGPT").isEmpty {
             endpoint = "https://api.openai.com/v1/audio/transcriptions"
             model = "whisper-1"
-        default:
+            activeKey = settings.apiKey(for: "ChatGPT")
+        } else {
             throw LLMAPIError(
                 file: "SiriPlus/ChatGPT.swift",
-                description: "Nhà cung cấp \(settings.selectedAI) chưa hỗ trợ nhận diện giọng nói trực tiếp. Hãy chọn Gemini (Free) hoặc Groq (Free) trong Cài đặt SiriPlus để dùng Mic Tiếng Việt."
+                description: "Nhà cung cấp \(settings.selectedAI) chưa hỗ trợ nhận diện giọng nói trực tiếp. Hãy chọn Groq (Free) hoặc Gemini (Free) trong Cài đặt SiriPlus."
             )
         }
 
-        let activeKey = settings.apiKey(for: settings.selectedAI)
         guard !activeKey.isEmpty else {
-            throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "Chưa nhập API key cho \(settings.selectedAI).")
+            throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "Chưa nhập API key cho nhận diện giọng nói.")
         }
         guard let url = URL(string: endpoint) else {
             throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "Endpoint nhận diện giọng nói không hợp lệ.")
@@ -105,8 +106,9 @@ final class ChatGPTAPI {
         appendField(name: "model", value: model)
         appendField(name: "language", value: "vi")
         appendField(name: "temperature", value: "0")
-        appendField(name: "prompt", value: "Hey Jarvis, Jarvis, nhiệt độ hiện tại, thời tiết, thời khóa biểu ngày mai, mở YouTube, Zalo, Facebook, Safari, đọc ảnh, phân tích file PDF, ghi nhớ thông tin tiếng Việt.")
-        appendField(name: "response_format", value: "json")
+        // Short proper-noun vocabulary hint only — long command lists cause Whisper hallucinations on short clips
+        appendField(name: "prompt", value: "Tiếng Việt. YouTube, Zalo, Facebook, TikTok, Safari, Messenger, Instagram, Spotify, Gmail, Jarvis.")
+        appendField(name: "response_format", value: "verbose_json")
 
         body.append("--\(boundary)\r\n".data(using: .utf8)!)
         body.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\n".data(using: .utf8)!)
@@ -133,10 +135,40 @@ final class ChatGPTAPI {
         if let errObj = json["error"] as? [String: Any], let msg = errObj["message"] as? String {
             throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "Lỗi Whisper: \(msg)")
         }
-        guard let text = json["text"] as? String else {
+
+        // Reject pure background-noise hallucinations reported by Whisper verbose_json
+        if let segments = json["segments"] as? [[String: Any]], !segments.isEmpty {
+            let allNoSpeech = segments.allSatisfy { ($0["no_speech_prob"] as? Double ?? 0.0) > 0.82 }
+            if allNoSpeech {
+                return ""
+            }
+        }
+
+        guard let rawText = json["text"] as? String else {
             throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "Không nhận diện được lời nói.")
         }
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleaned = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if isWhisperHallucination(cleaned) {
+            return ""
+        }
+        return cleaned
+    }
+
+    private func isWhisperHallucination(_ text: String) -> Bool {
+        let norm = SiriPlusFunctions.normalizeSearchText(text)
+        guard !norm.isEmpty else { return true }
+        let junkPhrases = [
+            "cam on cac ban da theo doi",
+            "cam on cac ban da xem",
+            "hay subscribe cho kenh",
+            "dang ky kenh",
+            "subtitles by",
+            "tieng viet. youtube, zalo"
+        ]
+        for junk in junkPhrases where norm.contains(junk) {
+            return true
+        }
+        return false
     }
 
     private func sendMessage(

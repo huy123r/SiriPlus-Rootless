@@ -296,7 +296,7 @@ private final class JarvisHUDHostController: UIViewController, UITextFieldDelega
                 self.speakToggleButton.setImage(UIImage(systemName: "speaker.slash.fill"), for: .normal)
                 self.speakToggleButton.tintColor = self.arcCyan
                 if !self.isRecording && !self.isBusy {
-                    self.statusLabel.text = "Đang phát giọng J.A.R.V.I.S."
+                    self.statusLabel.text = "Đang trả lời bằng giọng nói"
                 }
             } else {
                 if !self.isRecording && !self.isBusy {
@@ -920,7 +920,7 @@ private final class JarvisHUDHostController: UIViewController, UITextFieldDelega
 
     @objc func hidePanel() {
         view.endEditing(true)
-        if isRecording {
+        if isRecording || audioRecorder != nil {
             cancelRecording()
         }
         UIView.animate(withDuration: 0.16, animations: {
@@ -1139,10 +1139,11 @@ private final class JarvisHUDHostController: UIViewController, UITextFieldDelega
 
         do {
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .allowBluetooth])
+            // Use .default (NOT .measurement) so iOS hardware AGC & wideband 16kHz speech conditioning stay enabled!
+            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
             try session.setActive(true, options: [])
 
-            // Uncompressed 16kHz 16-bit mono PCM WAV gives highest Vietnamese accuracy on Gemini Audio & Groq Whisper
+            // Uncompressed 16kHz 16-bit mono PCM WAV gives highest Vietnamese accuracy on Groq whisper-large-v3 & Gemini Audio
             let settings: [String: Any] = [
                 AVFormatIDKey: Int(kAudioFormatLinearPCM),
                 AVSampleRateKey: 16000.0,
@@ -1157,6 +1158,7 @@ private final class JarvisHUDHostController: UIViewController, UITextFieldDelega
                 statusLabel.text = "Không thể khởi động micro."
                 return
             }
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
 
             self.audioRecorder = recorder
             self.recordingURL = tempURL
@@ -1210,37 +1212,51 @@ private final class JarvisHUDHostController: UIViewController, UITextFieldDelega
 
     private func stopAndSendRecording() {
         guard isRecording else { return }
+        isRecording = false
+        micButton.isEnabled = false
+        statusLabel.text = "Đang xử lý âm thanh..."
+
+        // Keep recording 180ms after tap so the last Vietnamese syllable is never clipped
         let fileURL = recordingURL
         recordingURL = nil
-        cancelRecording()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
+            guard let self = self else { return }
+            self.cancelRecording()
+            self.micButton.isEnabled = true
 
-        defer {
-            if let url = fileURL {
-                try? FileManager.default.removeItem(at: url)
-            }
-        }
-
-        guard let url = fileURL,
-              let audioData = try? Data(contentsOf: url),
-              audioData.count > 4000 else {
-            statusLabel.text = "Đoạn ghi âm quá ngắn, vui lòng nói lại."
-            return
-        }
-
-        let img = attachedImageData
-        let file = attachedFile
-        clearAttachments()
-
-        setBusy(true, status: "Đang phân tích giọng Tiếng Việt...")
-        DispatchQueue.global(qos: .userInitiated).async {
-            let outcome = SiriPlusEngine.runVietnameseVoice(audioData: audioData, imageData: img, fileAttachment: file)
-            DispatchQueue.main.async {
-                if let transcript = outcome.transcript {
-                    self.appendLog(sender: "Ngài", text: transcript, isUser: true)
-                } else {
-                    self.appendLog(sender: "Ngài", text: "[Lệnh thoại Tiếng Việt]", isUser: true)
+            defer {
+                if let url = fileURL {
+                    try? FileManager.default.removeItem(at: url)
                 }
-                self.finishAIResponse(outcome.reply)
+            }
+
+            guard let url = fileURL,
+                  let rawAudioData = try? Data(contentsOf: url),
+                  rawAudioData.count > 4000 else {
+                self.statusLabel.text = "Đoạn ghi âm quá ngắn, vui lòng nói lại."
+                return
+            }
+
+            guard let cleanAudioData = SiriPlusFunctions.enhanceSpeechWAV(rawAudioData) else {
+                self.statusLabel.text = "Chưa nghe rõ giọng nói — hãy nói gần micro hơn một chút."
+                return
+            }
+
+            let img = self.attachedImageData
+            let file = self.attachedFile
+            self.clearAttachments()
+
+            self.setBusy(true, status: "Đang nhận diện giọng Tiếng Việt...")
+            DispatchQueue.global(qos: .userInitiated).async {
+                let outcome = SiriPlusEngine.runVietnameseVoice(audioData: cleanAudioData, imageData: img, fileAttachment: file)
+                DispatchQueue.main.async {
+                    if let transcript = outcome.transcript {
+                        self.appendLog(sender: "Ngài", text: transcript, isUser: true)
+                    } else {
+                        self.appendLog(sender: "Ngài", text: "[Lệnh thoại Tiếng Việt]", isUser: true)
+                    }
+                    self.finishAIResponse(outcome.reply)
+                }
             }
         }
     }

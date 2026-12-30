@@ -31,15 +31,16 @@ struct Settings {
     var customBaseURL: String = ""
     var customModel: String = ""
 
-    // J.A.R.V.I.S. v3.1 persona, smooth male Vietnamese voice & Iron Man 3 Arc Reactor HUD
+    // J.A.R.V.I.S. v3.3 persona, young smooth female Vietnamese voice & Iron Man 3 Arc Reactor HUD
     var vietnameseMode: Bool = true
     var vietnameseVoice: Bool = true
     var jarvisPersona: Bool = true
-    var ttsEngine: String = "JarvisDSP"      // "JarvisDSP" (default, smooth Google TTS male), "JarvisGemini", "Google", "iOS"
-    var geminiTTSVoice: String = "Charon"    // "Charon", "Orus", "Fenrir"
+    var ttsEngine: String = "YoungFemale"    // "YoungFemale" (default, smooth gapless female), "GeminiFemale", "JarvisDSP", "JarvisGemini", "Google", "iOS"
+    var geminiTTSVoice: String = "Aoede"     // Female: Aoede/Leda/Kore/Zephyr | Male: Charon/Orus/Fenrir
     var geminiTTSModel: String = "gemini-2.5-flash-preview-tts"
-    var jarvisPitchCents: Double = -260.0    // -420 ... 0 cents for natural smooth male timbre
-    var speechRate: Double = 1.04            // 0.8 ... 1.5
+    var femalePitchCents: Double = 50.0      // 0 ... +160 cents gentle youthful brightness
+    var jarvisPitchCents: Double = -260.0    // -420 ... 0 cents for male timbre
+    var speechRate: Double = 1.00            // 0.8 ... 1.5
     var showFloatingButton: Bool = true
 
     // Device & Jarvis Brain tools
@@ -87,11 +88,12 @@ struct Settings {
         self.vietnameseMode = dictionary["vietnameseMode"] as? Bool ?? true
         self.vietnameseVoice = dictionary["vietnameseVoice"] as? Bool ?? true
         self.jarvisPersona = dictionary["jarvisPersona"] as? Bool ?? true
-        self.ttsEngine = Settings.nonEmpty(dictionary["ttsEngine"] as? String, fallback: "JarvisDSP")
-        self.geminiTTSVoice = Settings.nonEmpty(dictionary["geminiTTSVoice"] as? String, fallback: "Charon")
+        self.ttsEngine = Settings.nonEmpty(dictionary["ttsEngine"] as? String, fallback: "YoungFemale")
+        self.geminiTTSVoice = Settings.nonEmpty(dictionary["geminiTTSVoice"] as? String, fallback: "Aoede")
         self.geminiTTSModel = Settings.nonEmpty(dictionary["geminiTTSModel"] as? String, fallback: "gemini-2.5-flash-preview-tts")
+        self.femalePitchCents = min(160.0, max(0.0, dictionary["femalePitchCents"] as? Double ?? 50.0))
         self.jarvisPitchCents = min(0.0, max(-420.0, dictionary["jarvisPitchCents"] as? Double ?? -260.0))
-        self.speechRate = min(1.5, max(0.8, dictionary["speechRate"] as? Double ?? 1.04))
+        self.speechRate = min(1.5, max(0.8, dictionary["speechRate"] as? Double ?? 1.00))
         self.showFloatingButton = dictionary["showFloatingButton"] as? Bool ?? true
 
         self.sendMailAllowed = dictionary["sendMailAllowed"] as? Bool ?? false
@@ -266,7 +268,7 @@ struct Settings {
                 "type": "function",
                 "function": [
                     "name": "get_weather",
-                    "description": "Gets real-time current temperature, humidity, wind, weather condition, and tomorrow's forecast. Leave city empty to automatically detect the user's current location.",
+                    "description": "ALWAYS use this tool for temperature ('nhiệt độ', 'bao nhiêu độ'), weather ('thời tiết'), rain ('có mưa không'), or forecast questions. Leave city empty to auto-detect current location. NEVER use open_maps for weather.",
                     "parameters": [
                         "type": "object",
                         "properties": [
@@ -505,11 +507,11 @@ struct Settings {
                 "type": "function",
                 "function": [
                     "name": "open_maps",
-                    "description": "Opens the maps app",
+                    "description": "ONLY use when the user explicitly asks for driving/walking directions or navigation ('chỉ đường', 'dẫn đường', 'tìm đường tới...'). NEVER use for weather, temperature, or opening other apps.",
                     "parameters": [
                         "type": "object",
                         "properties": [
-                            "destination": ["type": "string", "description": "destination to navigate to"]
+                            "destination": ["type": "string", "description": "destination address or place to navigate to"]
                         ],
                         "required": ["destination"]
                     ]

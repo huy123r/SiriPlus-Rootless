@@ -172,7 +172,7 @@ enum SiriPlusFunctions {
         }
     }
 
-    // MARK: - v2.0 App Launcher (LSApplicationWorkspace)
+    // MARK: - v3.3 Vietnamese Phonetic App Aliases & Direct App Launcher
 
     private static let vietnameseAppAliases: [String: String] = [
         "cai dat": "com.apple.Preferences",
@@ -204,6 +204,7 @@ enum SiriPlusFunctions {
         "weather": "com.apple.weather",
         "trinh duyet": "com.apple.mobilesafari",
         "safari": "com.apple.mobilesafari",
+        "sa fa ri": "com.apple.mobilesafari",
         "app store": "com.apple.AppStore",
         "mail": "com.apple.mobilemail",
         "thu": "com.apple.mobilemail",
@@ -211,21 +212,55 @@ enum SiriPlusFunctions {
         "contacts": "com.apple.MobileAddressBook"
     ]
 
-    static func openApp(named rawName: String) -> (opened: Bool, message: String) {
-        let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            return (false, "Chưa có tên ứng dụng cần mở.")
-        }
-        let query = normalizeSearchText(trimmed)
+    // Maps Vietnamese STT phonetic mishearings of popular apps to canonical search names
+    private static let phoneticAppCanonical: [String: String] = [
+        "you tube": "youtube",
+        "du tup": "youtube",
+        "iu tup": "youtube",
+        "diu tup": "youtube",
+        "yu tup": "youtube",
+        "u tup": "youtube",
+        "du tube": "youtube",
+        "iu tube": "youtube",
+        "yo tube": "youtube",
+        "ytb": "youtube",
+        "gia lo": "zalo",
+        "da lo": "zalo",
+        "xa lo": "zalo",
+        "ra lo": "zalo",
+        "za lo": "zalo",
+        "phay buc": "facebook",
+        "phe buc": "facebook",
+        "fay buc": "facebook",
+        "face book": "facebook",
+        "fb": "facebook",
+        "me sen go": "messenger",
+        "me sen gio": "messenger",
+        "mes": "messenger",
+        "tic toc": "tiktok",
+        "tich toc": "tiktok",
+        "tik tok": "tiktok",
+        "in sta": "instagram",
+        "in sta gram": "instagram",
+        "ig": "instagram",
+        "so po ti phai": "spotify",
+        "gmaps": "google maps",
+        "google map": "google maps",
+        "te le gram": "telegram",
+        "tele": "telegram",
+        "gio meo": "gmail",
+        "g mail": "gmail"
+    ]
 
-        // 1. Direct Vietnamese/system alias match
+    static func resolveAppCandidate(named rawName: String) -> (bundleID: String, displayName: String)? {
+        let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let rawQuery = normalizeSearchText(trimmed)
+        let query = phoneticAppCanonical[rawQuery] ?? rawQuery
+
+        // 1. Direct Apple system Vietnamese alias
         if let aliasBundleID = vietnameseAppAliases[query] {
-            var ok = false
-            let launch = { ok = ObjCBridge.openApplication(withBundleID: aliasBundleID) }
-            if Thread.isMainThread { launch() } else { DispatchQueue.main.sync(execute: launch) }
-            if ok {
-                return (true, "Đã mở \(trimmed).")
-            }
+            return (aliasBundleID, trimmed)
         }
 
         // 2. Search all installed apps via LSApplicationWorkspace
@@ -241,14 +276,11 @@ enum SiriPlusFunctions {
             let bundleTail = normBundle.split(separator: ".").last.map(String.init) ?? normBundle
 
             if normName == query || normBundle == query || bundleTail == query {
-                bestBundleID = bundleID
-                bestDisplayName = displayName
-                bestScore = 1.0
-                break
+                return (bundleID, displayName)
             }
 
             var score = max(jaroWinkler(query, normName), jaroWinkler(query, bundleTail))
-            if normName.contains(query) || query.contains(normName) && normName.count >= 3 {
+            if normName.contains(query) || (query.contains(normName) && normName.count >= 3) {
                 score = max(score, 0.92)
             } else if bundleTail.contains(query) && query.count >= 3 {
                 score = max(score, 0.88)
@@ -261,19 +293,251 @@ enum SiriPlusFunctions {
             }
         }
 
-        guard let targetBundleID = bestBundleID, bestScore >= 0.75 else {
+        guard let targetBundleID = bestBundleID, bestScore >= 0.78 else {
+            return nil
+        }
+        return (targetBundleID, bestDisplayName)
+    }
+
+    static func openApp(named rawName: String) -> (opened: Bool, message: String) {
+        let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return (false, "Chưa có tên ứng dụng cần mở.")
+        }
+
+        guard let match = resolveAppCandidate(named: trimmed) else {
             return (false, "Không tìm thấy ứng dụng '\(trimmed)' trên iPhone.")
         }
 
         var opened = false
-        let launch = { opened = ObjCBridge.openApplication(withBundleID: targetBundleID) }
+        let launch = { opened = ObjCBridge.openApplication(withBundleID: match.bundleID) }
         if Thread.isMainThread { launch() } else { DispatchQueue.main.sync(execute: launch) }
 
         if opened {
-            return (true, "Thưa ngài, tôi đang mở \(bestDisplayName).")
+            return (true, "Đã mở \(match.displayName) cho bạn.")
         } else {
-            return (false, "Không thể mở \(bestDisplayName) (\(targetBundleID)).")
+            return (false, "Không thể mở \(match.displayName) (\(match.bundleID)).")
         }
+    }
+
+    // MARK: - v3.3 Pure-Swift PCM WAV Speech Enhancer (High-Pass + Silence Trim + Peak Normalization)
+
+    static func enhanceSpeechWAV(_ wavData: Data) -> Data? {
+        guard wavData.count > 44 else { return nil }
+        // Locate PCM 'data' chunk dynamically (iOS AVAudioRecorder may insert a 'FLLR' padding chunk before 'data')
+        var offset = 12
+        var dataStart = -1
+        var dataLength = 0
+        var sampleRate: UInt32 = 16000
+
+        func readU32LE(_ at: Int) -> UInt32 {
+            let b0 = UInt32(wavData[at])
+            let b1 = UInt32(wavData[at + 1]) << 8
+            let b2 = UInt32(wavData[at + 2]) << 16
+            let b3 = UInt32(wavData[at + 3]) << 24
+            return b0 | b1 | b2 | b3
+        }
+
+        while offset + 8 <= wavData.count {
+            let chunkID = String(data: wavData.subdata(in: offset..<(offset + 4)), encoding: .ascii) ?? ""
+            let chunkSize = Int(readU32LE(offset + 4))
+            let payloadStart = offset + 8
+            if chunkID == "fmt " && payloadStart + 8 <= wavData.count {
+                sampleRate = readU32LE(payloadStart + 4)
+            } else if chunkID == "data" {
+                dataStart = payloadStart
+                dataLength = min(chunkSize, wavData.count - payloadStart)
+                break
+            }
+            let step = 8 + chunkSize + (chunkSize % 2)
+            if step <= 8 { break }
+            offset += step
+        }
+
+        guard dataStart >= 0, dataLength >= 1600 else { return wavData }
+        let sampleCount = dataLength / 2
+        var samples = [Float](repeating: 0, count: sampleCount)
+
+        wavData.withUnsafeBytes { rawBuf in
+            let bytes = rawBuf.bindMemory(to: UInt8.self)
+            // 1-pole high-pass filter (~80Hz) removes DC offset, wind rumble, and tap thump
+            var prevIn: Float = 0
+            var prevOut: Float = 0
+            let alpha: Float = 0.968
+            for i in 0..<sampleCount {
+                let p = dataStart + i * 2
+                let u16 = UInt16(bytes[p]) | (UInt16(bytes[p + 1]) << 8)
+                let x = Float(Int16(bitPattern: u16)) / 32768.0
+                let y = alpha * (prevOut + x - prevIn)
+                prevIn = x
+                prevOut = y
+                samples[i] = y
+            }
+        }
+
+        // Skip first 35ms button-tap transient if recording is longer than 300ms
+        let sr = max(8000, Int(sampleRate))
+        let skipHead = (sampleCount > sr / 3) ? min(sampleCount / 6, (sr * 35) / 1000) : 0
+        let frameSize = max(160, sr / 50) // 20ms frame
+        let totalFrames = (sampleCount - skipHead) / frameSize
+        guard totalFrames > 0 else { return wavData }
+
+        var frameRMS = [Float](repeating: 0, count: totalFrames)
+        var maxRMS: Float = 0
+        for f in 0..<totalFrames {
+            let start = skipHead + f * frameSize
+            var sumSq: Float = 0
+            for j in start..<(start + frameSize) {
+                let s = samples[j]
+                sumSq += s * s
+            }
+            let r = sqrt(sumSq / Float(frameSize))
+            frameRMS[f] = r
+            if r > maxRMS { maxRMS = r }
+        }
+
+        // Reject pure silence / microphone noise floor so Whisper never hallucinates random sentences
+        if maxRMS < 0.0045 {
+            return nil
+        }
+
+        // Trim leading/trailing silence while keeping 140ms generous speech padding (preserves initial/final consonants)
+        let threshold = max(0.004, maxRMS * 0.14)
+        var firstActive = 0
+        while firstActive < totalFrames && frameRMS[firstActive] < threshold { firstActive += 1 }
+        var lastActive = totalFrames - 1
+        while lastActive > firstActive && frameRMS[lastActive] < threshold { lastActive -= 1 }
+
+        let padFrames = 7 // 140ms
+        let startFrame = max(0, firstActive - padFrames)
+        let endFrame = min(totalFrames - 1, lastActive + padFrames)
+        let trimStart = skipHead + startFrame * frameSize
+        let trimEnd = min(sampleCount, skipHead + (endFrame + 1) * frameSize)
+        guard trimEnd - trimStart >= sr / 5 else { return nil }
+
+        // Normalize speech peak cleanly to -1.5 dBFS (0.84) with capped max gain (10x / +20 dB)
+        var peak: Float = 0
+        for i in trimStart..<trimEnd {
+            let a = abs(samples[i])
+            if a > peak { peak = a }
+        }
+        let gain: Float = (peak > 0.001) ? min(10.0, 0.84 / peak) : 1.0
+
+        let outCount = trimEnd - trimStart
+        let pcmBytes = outCount * 2
+        var out = Data(capacity: 44 + pcmBytes)
+        func putLE<T: FixedWidthInteger>(_ v: T) {
+            var le = v.littleEndian
+            withUnsafeBytes(of: &le) { out.append(contentsOf: $0) }
+        }
+        out.append(Data("RIFF".utf8))
+        putLE(UInt32(36 + pcmBytes))
+        out.append(Data("WAVE".utf8))
+        out.append(Data("fmt ".utf8))
+        putLE(UInt32(16))
+        putLE(UInt16(1))
+        putLE(UInt16(1))
+        putLE(UInt32(sr))
+        putLE(UInt32(sr * 2))
+        putLE(UInt16(2))
+        putLE(UInt16(16))
+        out.append(Data("data".utf8))
+        putLE(UInt32(pcmBytes))
+
+        for i in trimStart..<trimEnd {
+            // Soft tanh limiter prevents harsh digital clipping on loud plosives
+            let boosted = samples[i] * gain
+            let limited = abs(boosted) > 0.92 ? tanh(boosted) : boosted
+            let clamped = max(-1.0, min(1.0, limited))
+            putLE(Int16(clamped * 32767.0))
+        }
+        return out
+    }
+
+    // MARK: - v3.3 Deterministic Vietnamese Intent Parser (Weather & Open-App Guard)
+
+    enum DirectVietnameseIntent {
+        case openApp(bundleID: String, displayName: String)
+        case weather(city: String?)
+    }
+
+    static func detectDirectIntent(from rawPrompt: String, settings: Settings) -> DirectVietnameseIntent? {
+        let norm = normalizeSearchText(rawPrompt)
+            .replacingOccurrences(of: "[?!.,;:\"'()]", with: " ", options: .regularExpression)
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !norm.isEmpty else { return nil }
+
+        // 1. Direct Open-App intent: "mở youtube", "bật zalo", "vào facebook", "mờ du túp"...
+        if settings.openAppAllowed {
+            let openPrefixes = [
+                "hay mo ung dung ", "hay mo app ", "hay mo ",
+                "giup toi mo ung dung ", "giup toi mo app ", "giup toi mo ",
+                "cho toi mo ung dung ", "cho toi mo app ", "cho toi mo ",
+                "mo ung dung ", "mo app ", "mo phan mem ",
+                "bat ung dung ", "bat app ", "vao ung dung ", "vao app ",
+                "khoi dong ", "mo ", "mor ", "bat ", "vao "
+            ]
+            for prefix in openPrefixes {
+                if norm.hasPrefix(prefix) {
+                    var target = String(norm.dropFirst(prefix.count))
+                    let trailingFillers = [" giup toi", " cho toi", " dum toi", " ho toi", " di", " nhe", " nha", " nao", " ngay", " luon", " len", " ra"]
+                    for filler in trailingFillers {
+                        if target.hasSuffix(filler) {
+                            target = String(target.dropLast(filler.count))
+                        }
+                    }
+                    target = target.trimmingCharacters(in: .whitespacesAndNewlines)
+                    // Avoid false positives on long non-app sentences like "mở bài văn phân tích..."
+                    if !target.isEmpty && target.split(separator: " ").count <= 4 {
+                        if let match = resolveAppCandidate(named: target) {
+                            return .openApp(bundleID: match.bundleID, displayName: match.displayName)
+                        }
+                    }
+                    break
+                }
+            }
+        }
+
+        // 2. Direct Weather / Temperature intent: "nhiệt độ hôm nay", "thời tiết hiện tại", "ngoài trời bao nhiêu độ"
+        // Guarantees weather queries NEVER misfire open_maps!
+        if settings.weatherAllowed {
+            let weatherTriggers = [
+                "nhiet do", "thoi tiet", "bao nhieu do", "may do",
+                "du bao thoi tiet", "troi co mua", "hom nay co mua", "ngay mai co mua",
+                "troi nong khong", "troi lanh khong"
+            ]
+            if weatherTriggers.contains(where: { norm.contains($0) }) {
+                let city = extractCityFromWeatherQuery(rawPrompt)
+                return .weather(city: city)
+            }
+        }
+
+        return nil
+    }
+
+    private static func extractCityFromWeatherQuery(_ rawPrompt: String) -> String? {
+        // Look for explicit Vietnamese location prepositions: "ở <City>", "tại <City>", "thành phố <City>"
+        let pattern = "(?i)(?:\\b(?:ở|tại|thành phố|tp\\.?|tỉnh)\\s+)([\\p{L}\\s]{2,28})"
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else { return nil }
+        let ns = rawPrompt as NSString
+        guard let match = regex.firstMatch(in: rawPrompt, options: [], range: NSRange(location: 0, length: ns.length)),
+              match.numberOfRanges > 1 else {
+            return nil
+        }
+        var candidate = ns.substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+        // Strip trailing time/question words from extracted place
+        let stopRegex = try? NSRegularExpression(pattern: "(?i)\\b(hôm nay|ngày mai|hiện tại|bây giờ|lúc này|là bao nhiêu|bao nhiêu|thế nào|như thế nào|ra sao|không|nhỉ|nhé|ạ).*$", options: [])
+        if let stopRegex = stopRegex {
+            candidate = stopRegex.stringByReplacingMatches(in: candidate, options: [], range: NSRange(location: 0, length: (candidate as NSString).length), withTemplate: "")
+        }
+        candidate = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normCand = normalizeSearchText(candidate)
+        let genericPlaces: Set<String> = ["day", "dau", "noi day", "cho nay", "vi tri nay", "vi tri hien tai", "khu vuc nay", "nha", "ngoai troi", "hien tai", "hom nay", "ngay mai"]
+        if normCand.count < 2 || genericPlaces.contains(normCand) {
+            return nil
+        }
+        return candidate
     }
 
     // MARK: - v3.0 Real-Time Weather (Open-Meteo + IP Geolocation — 100% Free, Zero Key)

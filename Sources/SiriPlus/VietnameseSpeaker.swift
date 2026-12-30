@@ -67,7 +67,8 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
         let settings = PreferenceManager.shared.preferences
         let engineMode = settings.ttsEngine
         let rate = Float(settings.speechRate)
-        let pitchCents = Float(settings.jarvisPitchCents)
+        let malePitchCents = Float(settings.jarvisPitchCents)
+        let femalePitchCents = Float(settings.femalePitchCents)
 
         stop()
 
@@ -76,7 +77,7 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
         lock.unlock()
 
         if engineMode == "iOS" {
-            speakOfflineIOS(cleaned, rateMultiplier: rate, jarvisTone: settings.jarvisPersona)
+            speakOfflineIOS(cleaned, rateMultiplier: rate, youngFemale: true)
             return
         }
 
@@ -86,88 +87,248 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
                 self.setOnlineSpeaking(false, generation: currentGen)
             }
 
-            // Tier 1: Gemini Studio Neural Male Voice (uses saved Gemini key even when Groq is the active chat provider!)
+            // Tier 1: Gemini Studio Neural Voice (young female Aoede/Leda/Kore/Zephyr OR male Charon/Orus/Fenrir)
+            // Works even when Groq is the active chat provider if a free Gemini key is saved!
             let geminiKey = settings.apiKey(for: "Gemini")
-            if engineMode == "JarvisGemini" && !geminiKey.isEmpty {
-                if let wavData = self.fetchGeminiJarvisTTS(
+            if (engineMode == "GeminiFemale" || engineMode == "JarvisGemini") && !geminiKey.isEmpty {
+                let isFemaleStudio = (engineMode == "GeminiFemale")
+                let voiceName = self.resolvedGeminiVoice(settings.geminiTTSVoice, preferFemale: isFemaleStudio)
+                if let wavData = self.fetchGeminiTTS(
                     text: cleaned,
                     apiKey: geminiKey,
                     model: settings.geminiTTSModel,
-                    voiceName: settings.geminiTTSVoice
+                    voiceName: voiceName,
+                    isFemale: isFemaleStudio
                 ) {
                     guard self.isCurrent(currentGen) else { return }
                     if self.playViaAVAudioPlayer(data: wavData, rate: rate, generation: currentGen) {
-                        self.deactivateAudioSession()
+                        self.deactivateAudioSession(generation: currentGen)
                         return
                     }
                 }
             }
 
-            // Tier 2: Natural Vietnamese Google TTS (free, zero key, works with Groq & all providers)
-            // Pre-fetches next sentence chunk in parallel for gapless flow!
-            let useJarvisMaleDSP = (engineMode == "JarvisDSP" || engineMode == "JarvisGemini")
-            let chunks = self.splitIntoSpeechChunks(cleaned, maxLength: 170)
+            // Tier 2: Natural Vietnamese Google TTS (100% free, unlimited, works on Groq & all keys)
+            let chunks = self.splitIntoSpeechChunks(cleaned, maxLength: 175)
             guard !chunks.isEmpty else { return }
 
-            var nextChunkCache: Data? = self.fetchGoogleTTSChunk(chunks[0])
-            var playedAnyChunk = false
+            let isMaleDSP = (engineMode == "JarvisDSP" || engineMode == "JarvisGemini")
+            let isYoungFemaleDSP = (engineMode == "YoungFemale" || engineMode == "GeminiFemale")
 
-            for idx in 0..<chunks.count {
-                guard self.isCurrent(currentGen) else { return }
-                let currentData = nextChunkCache
-                nextChunkCache = nil
-
-                // Start pre-fetching next chunk concurrently while current chunk plays
-                let prefetchGroup = DispatchGroup()
-                var prefetchedData: Data? = nil
-                if idx + 1 < chunks.count {
-                    let nextText = chunks[idx + 1]
-                    prefetchGroup.enter()
-                    self.prefetchQueue.async {
-                        if self.isCurrent(currentGen) {
-                            prefetchedData = self.fetchGoogleTTSChunk(nextText)
-                        }
-                        prefetchGroup.leave()
-                    }
-                }
-
-                if let mp3Data = currentData {
-                    var ok = false
-                    if useJarvisMaleDSP && abs(pitchCents) >= 10.0 {
-                        // Canonical Stereo 44.1kHz Float32 decode + smooth AVAudioUnitTimePitch (overlap 16)
-                        ok = self.playPitchedMaleViaEngine(
-                            mp3Data: mp3Data,
-                            pitchCents: pitchCents,
-                            rate: rate,
-                            generation: currentGen
-                        )
-                    }
-                    if !ok && self.isCurrent(currentGen) {
-                        // Guaranteed fallback: native AVAudioPlayer (never silent!)
-                        ok = self.playViaAVAudioPlayer(data: mp3Data, rate: rate, generation: currentGen)
-                    }
-                    if ok {
-                        playedAnyChunk = true
-                    }
-                } else if !playedAnyChunk {
-                    // Offline fallback to iOS Vietnamese voice
-                    self.speakOfflineIOS(cleaned, rateMultiplier: rate, jarvisTone: useJarvisMaleDSP)
+            if isYoungFemaleDSP || isMaleDSP {
+                // Continuous single-engine gapless playback across all sentences (zero stutter / zero pops!)
+                let appliedPitch = isYoungFemaleDSP ? femalePitchCents : malePitchCents
+                let played = self.playChunksContinuouslyViaEngine(
+                    chunks: chunks,
+                    pitchCents: appliedPitch,
+                    rate: rate,
+                    softFemaleEQ: isYoungFemaleDSP,
+                    generation: currentGen
+                )
+                if played {
+                    self.deactivateAudioSession(generation: currentGen)
                     return
                 }
-
-                if idx + 1 < chunks.count {
-                    _ = prefetchGroup.wait(timeout: .now() + 10.0)
-                    nextChunkCache = prefetchedData
-                }
             }
 
-            if self.isCurrent(currentGen) {
-                self.deactivateAudioSession()
+            // Tier 3: Guaranteed native AVAudioPlayer playback (Google raw mode OR CoreAudio fallback)
+            guard self.isCurrent(currentGen) else { return }
+            let playedNative = self.playChunksViaAVAudioPlayer(chunks: chunks, rate: rate, generation: currentGen)
+            if !playedNative && self.isCurrent(currentGen) {
+                self.speakOfflineIOS(cleaned, rateMultiplier: rate, youngFemale: !isMaleDSP)
+                return
             }
+
+            self.deactivateAudioSession(generation: currentGen)
         }
     }
 
-    // MARK: - Canonical Stereo 44.1kHz Float32 Decode + Smooth Male J.A.R.V.I.S. DSP
+    // MARK: - Continuous Single-Engine Gapless Speech (Young Smooth Female Soft-EQ & Male DSP)
+
+    private func playChunksContinuouslyViaEngine(
+        chunks: [String],
+        pitchCents: Float,
+        rate: Float,
+        softFemaleEQ: Bool,
+        generation expectedGen: Int
+    ) -> Bool {
+        // Fetch & decode first chunk before starting engine so audio begins immediately without dead air
+        guard self.isCurrent(expectedGen),
+              let firstMP3 = fetchGoogleTTSChunk(chunks[0]),
+              let (firstBuf, stereoFormat) = decodeToCanonicalStereoPCM(mp3Data: firstMP3) else {
+            return false
+        }
+
+        // Spin up ONE persistent AVAudioEngine for the entire reply so sentences flow seamlessly
+        var startedEngine: AVAudioEngine?
+        var startedPlayer: AVAudioPlayerNode?
+        var setupOK = false
+
+        DispatchQueue.main.sync {
+            guard self.isCurrent(expectedGen) else { return }
+            self.teardownEngine()
+            do {
+                let session = AVAudioSession.sharedInstance()
+                try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers, .mixWithOthers])
+                try session.setActive(true, options: [])
+
+                let newEngine = AVAudioEngine()
+                let player = AVAudioPlayerNode()
+
+                // Overlap 16.0 preserves silky Vietnamese vowels with zero metallic artifacts
+                let timePitch = AVAudioUnitTimePitch()
+                timePitch.pitch = min(180.0, max(-420.0, pitchCents))
+                timePitch.rate = min(1.5, max(0.8, rate))
+                timePitch.overlap = 16.0
+
+                let eq: AVAudioUnitEQ
+                if softFemaleEQ {
+                    // 3-band gentle studio softener: cozy warmth + clear light presence + soft de-esser (-3.8 dB @ 5.6kHz)
+                    eq = AVAudioUnitEQ(numberOfBands: 3)
+                    eq.bands[0].filterType = .lowShelf
+                    eq.bands[0].frequency = 190
+                    eq.bands[0].gain = 1.8
+                    eq.bands[0].bypass = false
+
+                    eq.bands[1].filterType = .parametric
+                    eq.bands[1].frequency = 2300
+                    eq.bands[1].bandwidth = 1.4
+                    eq.bands[1].gain = 1.0
+                    eq.bands[1].bypass = false
+
+                    eq.bands[2].filterType = .highShelf
+                    eq.bands[2].frequency = 5600
+                    eq.bands[2].gain = -3.8
+                    eq.bands[2].bypass = false
+                } else {
+                    // Warm deep male contour
+                    eq = AVAudioUnitEQ(numberOfBands: 2)
+                    eq.bands[0].filterType = .lowShelf
+                    eq.bands[0].frequency = 160
+                    eq.bands[0].gain = 2.5
+                    eq.bands[0].bypass = false
+
+                    eq.bands[1].filterType = .parametric
+                    eq.bands[1].frequency = 3000
+                    eq.bands[1].bandwidth = 1.1
+                    eq.bands[1].gain = 1.8
+                    eq.bands[1].bypass = false
+                }
+
+                newEngine.attach(player)
+                newEngine.attach(timePitch)
+                newEngine.attach(eq)
+
+                try ObjCBridge.runSafely {
+                    newEngine.connect(player, to: timePitch, format: stereoFormat)
+                    newEngine.connect(timePitch, to: eq, format: stereoFormat)
+                    newEngine.connect(eq, to: newEngine.mainMixerNode, format: stereoFormat)
+
+                    // format: nil uses mixer hardware format natively (never throws NSException on iOS 15)
+                    if newEngine.outputNode.outputFormat(forBus: 0).sampleRate > 0 {
+                        newEngine.mainMixerNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
+                            guard let channelData = buffer.floatChannelData?[0] else { return }
+                            let frameLen = Int(buffer.frameLength)
+                            guard frameLen > 0 else { return }
+                            var sumSq: Float = 0
+                            var idx = 0
+                            while idx < frameLen {
+                                let s = channelData[idx]
+                                sumSq += s * s
+                                idx += 2
+                            }
+                            let rms = sqrt(sumSq / Float(max(1, frameLen / 2)))
+                            let normalized = min(1.0, max(0.0, rms * 5.8))
+                            DispatchQueue.main.async {
+                                self?.onAudioLevelChanged?(normalized)
+                            }
+                        }
+                    }
+                    newEngine.prepare()
+                }
+
+                try newEngine.start()
+                player.play()
+                self.engine = newEngine
+                self.playerNode = player
+                startedEngine = newEngine
+                startedPlayer = player
+                setupOK = true
+            } catch {
+                NSLog("[SiriPlus] Continuous engine error (falling back to AVAudioPlayer): %@", error.localizedDescription)
+                self.teardownEngine()
+                setupOK = false
+            }
+        }
+
+        guard setupOK, let activeEngine = startedEngine, let activePlayer = startedPlayer else {
+            return false
+        }
+
+        defer {
+            DispatchQueue.main.async {
+                if self.engine === activeEngine {
+                    self.teardownEngine()
+                    self.onAudioLevelChanged?(0.0)
+                }
+            }
+        }
+
+        // Stream chunks back-to-back into the SAME playerNode while prefetching & decoding next chunk concurrently!
+        var currentBuffer: AVAudioPCMBuffer? = firstBuf
+        var totalPlayed = 0
+
+        for idx in 0..<chunks.count {
+            guard self.isCurrent(expectedGen), let bufToPlay = currentBuffer else { break }
+            currentBuffer = nil
+
+            let sem = DispatchSemaphore(value: 0)
+            lock.lock()
+            guard self.generation == expectedGen else {
+                lock.unlock()
+                break
+            }
+            self.playbackSemaphore = sem
+            lock.unlock()
+
+            // Pre-fetch AND decode chunk idx+1 in parallel while chunk idx plays
+            let prefetchGroup = DispatchGroup()
+            var nextDecoded: AVAudioPCMBuffer? = nil
+            if idx + 1 < chunks.count {
+                let nextText = chunks[idx + 1]
+                prefetchGroup.enter()
+                self.prefetchQueue.async {
+                    if self.isCurrent(expectedGen),
+                       let mp3 = self.fetchGoogleTTSChunk(nextText),
+                       let (decoded, _) = self.decodeToCanonicalStereoPCM(mp3Data: mp3) {
+                        nextDecoded = decoded
+                    }
+                    prefetchGroup.leave()
+                }
+            }
+
+            activePlayer.scheduleBuffer(bufToPlay, at: nil, options: [], completionCallbackType: .dataPlayedBack) { _ in
+                sem.signal()
+            }
+            totalPlayed += 1
+
+            let estimatedSec = Double(bufToPlay.frameLength) / stereoFormat.sampleRate / Double(max(0.5, rate))
+            _ = sem.wait(timeout: .now() + max(12.0, estimatedSec + 6.0))
+
+            lock.lock()
+            if self.playbackSemaphore === sem {
+                self.playbackSemaphore = nil
+            }
+            lock.unlock()
+
+            if idx + 1 < chunks.count && self.isCurrent(expectedGen) {
+                _ = prefetchGroup.wait(timeout: .now() + 8.0)
+                currentBuffer = nextDecoded
+            }
+        }
+
+        return totalPlayed > 0
+    }
 
     private func decodeToCanonicalStereoPCM(mp3Data: Data) -> (AVAudioPCMBuffer, AVAudioFormat)? {
         let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("jarvis_dec_\(UUID().uuidString).mp3")
@@ -214,6 +375,9 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
             guard status != .error, convError == nil, dstBuffer.frameLength > 0 else {
                 return nil
             }
+
+            // Apply gentle 12ms fade-in/fade-out ramps so consecutive chunks join smoothly with zero clicks
+            applyEdgeFade(buffer: dstBuffer, fadeFrames: 520)
             return (dstBuffer, dstFormat)
         } catch {
             NSLog("[SiriPlus] MP3->Stereo PCM decode error: %@", error.localizedDescription)
@@ -221,126 +385,59 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
         }
     }
 
-    private func playPitchedMaleViaEngine(
-        mp3Data: Data,
-        pitchCents: Float,
-        rate: Float,
-        generation expectedGen: Int
-    ) -> Bool {
-        guard let (stereoBuffer, stereoFormat) = decodeToCanonicalStereoPCM(mp3Data: mp3Data) else {
-            return false
-        }
-
-        let sem = DispatchSemaphore(value: 0)
-        var started = false
-
-        lock.lock()
-        guard self.generation == expectedGen else {
-            lock.unlock()
-            return false
-        }
-        self.playbackSemaphore = sem
-        lock.unlock()
-
-        DispatchQueue.main.sync {
-            self.teardownEngine()
-            do {
-                let session = AVAudioSession.sharedInstance()
-                try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers, .mixWithOthers])
-                try session.setActive(true, options: [])
-
-                let newEngine = AVAudioEngine()
-                let player = AVAudioPlayerNode()
-
-                // High overlap (16.0) keeps Vietnamese vowels silky smooth and natural like original Google TTS
-                let timePitch = AVAudioUnitTimePitch()
-                timePitch.pitch = min(0.0, max(-420.0, pitchCents))
-                timePitch.rate = min(1.5, max(0.8, rate))
-                timePitch.overlap = 16.0
-
-                let eq = AVAudioUnitEQ(numberOfBands: 2)
-                eq.bands[0].filterType = .lowShelf
-                eq.bands[0].frequency = 160
-                eq.bands[0].gain = 2.5
-                eq.bands[0].bypass = false
-
-                eq.bands[1].filterType = .parametric
-                eq.bands[1].frequency = 3000
-                eq.bands[1].bandwidth = 1.1
-                eq.bands[1].gain = 1.8
-                eq.bands[1].bypass = false
-
-                newEngine.attach(player)
-                newEngine.attach(timePitch)
-                newEngine.attach(eq)
-
-                // Every node shares exact canonical Stereo 44.1kHz Float32 format (zero iOS 15 CoreAudio mismatch!)
-                try ObjCBridge.runSafely {
-                    newEngine.connect(player, to: timePitch, format: stereoFormat)
-                    newEngine.connect(timePitch, to: eq, format: stereoFormat)
-                    newEngine.connect(eq, to: newEngine.mainMixerNode, format: stereoFormat)
-
-                    // Pass format: nil so CoreAudio uses the mixer's native hardware format (never throws NSException on iOS 15)
-                    if newEngine.outputNode.outputFormat(forBus: 0).sampleRate > 0 {
-                        newEngine.mainMixerNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
-                            guard let channelData = buffer.floatChannelData?[0] else { return }
-                            let frameLen = Int(buffer.frameLength)
-                            guard frameLen > 0 else { return }
-                            var sumSq: Float = 0
-                            var idx = 0
-                            while idx < frameLen {
-                                let s = channelData[idx]
-                                sumSq += s * s
-                                idx += 2
-                            }
-                            let rms = sqrt(sumSq / Float(max(1, frameLen / 2)))
-                            let normalized = min(1.0, max(0.0, rms * 5.8))
-                            DispatchQueue.main.async {
-                                self?.onAudioLevelChanged?(normalized)
-                            }
-                        }
-                    }
-                    newEngine.prepare()
-                }
-
-                try newEngine.start()
-                self.engine = newEngine
-                self.playerNode = player
-
-                player.scheduleBuffer(stereoBuffer, at: nil, options: [], completionCallbackType: .dataPlayedBack) { _ in
-                    sem.signal()
-                }
-                player.play()
-                started = true
-            } catch {
-                NSLog("[SiriPlus] JarvisDSP engine error (falling back to AVAudioPlayer): %@", error.localizedDescription)
-                self.teardownEngine()
-                started = false
+    private func applyEdgeFade(buffer: AVAudioPCMBuffer, fadeFrames: Int) {
+        let len = Int(buffer.frameLength)
+        let channels = Int(buffer.format.channelCount)
+        guard len > 64, let floatData = buffer.floatChannelData else { return }
+        let n = min(fadeFrames, len / 4)
+        guard n > 0 else { return }
+        for ch in 0..<channels {
+            let ptr = floatData[ch]
+            for i in 0..<n {
+                let ramp = Float(i) / Float(n)
+                ptr[i] *= ramp
+                ptr[len - 1 - i] *= ramp
             }
         }
-
-        if started {
-            let estimatedSec = Double(stereoBuffer.frameLength) / stereoFormat.sampleRate / Double(max(0.5, rate))
-            _ = sem.wait(timeout: .now() + max(15.0, estimatedSec + 8.0))
-        }
-
-        DispatchQueue.main.async {
-            if self.isCurrent(expectedGen) {
-                self.teardownEngine()
-                self.onAudioLevelChanged?(0.0)
-            }
-        }
-
-        lock.lock()
-        if self.playbackSemaphore === sem {
-            self.playbackSemaphore = nil
-        }
-        lock.unlock()
-
-        return started
     }
 
-    // MARK: - Guaranteed Native AVAudioPlayer Playback (Google Female, Gemini WAV & Fallback) + 30 FPS Metering
+    // MARK: - Guaranteed Native AVAudioPlayer Playback (Google Raw, Gemini WAV & Fallback) + 30 FPS Metering
+
+    private func playChunksViaAVAudioPlayer(chunks: [String], rate: Float, generation expectedGen: Int) -> Bool {
+        var nextChunkCache: Data? = fetchGoogleTTSChunk(chunks[0])
+        var playedAny = false
+
+        for idx in 0..<chunks.count {
+            guard self.isCurrent(expectedGen) else { return playedAny }
+            let currentData = nextChunkCache
+            nextChunkCache = nil
+
+            let prefetchGroup = DispatchGroup()
+            var prefetchedData: Data? = nil
+            if idx + 1 < chunks.count {
+                let nextText = chunks[idx + 1]
+                prefetchGroup.enter()
+                self.prefetchQueue.async {
+                    if self.isCurrent(expectedGen) {
+                        prefetchedData = self.fetchGoogleTTSChunk(nextText)
+                    }
+                    prefetchGroup.leave()
+                }
+            }
+
+            if let mp3Data = currentData {
+                if playViaAVAudioPlayer(data: mp3Data, rate: rate, generation: expectedGen) {
+                    playedAny = true
+                }
+            }
+
+            if idx + 1 < chunks.count && self.isCurrent(expectedGen) {
+                _ = prefetchGroup.wait(timeout: .now() + 8.0)
+                nextChunkCache = prefetchedData
+            }
+        }
+        return playedAny
+    }
 
     private func playViaAVAudioPlayer(data: Data, rate: Float, generation expectedGen: Int) -> Bool {
         let sem = DispatchSemaphore(value: 0)
@@ -375,7 +472,7 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
                     self.meterTimer = Timer.scheduledTimer(withTimeInterval: 0.033, repeats: true) { [weak self] _ in
                         guard let self = self, let p = self.audioPlayer, p.isPlaying else { return }
                         p.updateMeters()
-                        let db = p.averagePower(forChannel: 0) // -160 ... 0 dB
+                        let db = p.averagePower(forChannel: 0)
                         let norm = max(0.0, min(1.0, (db + 42.0) / 36.0))
                         self.onAudioLevelChanged?(norm)
                     }
@@ -437,14 +534,26 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
         }
     }
 
-    // MARK: - Gemini Studio Neural Male TTS (Charon / Orus / Fenrir)
+    // MARK: - Gemini Studio Neural TTS (Young Female: Aoede / Leda / Kore / Zephyr & Male: Charon / Orus / Fenrir)
 
-    private func fetchGeminiJarvisTTS(text: String, apiKey: String, model: String, voiceName: String) -> Data? {
+    private func resolvedGeminiVoice(_ configured: String, preferFemale: Bool) -> String {
+        let femaleVoices: Set<String> = ["Aoede", "Leda", "Kore", "Zephyr"]
+        let maleVoices: Set<String> = ["Charon", "Orus", "Fenrir"]
+        if preferFemale {
+            return femaleVoices.contains(configured) ? configured : "Aoede"
+        } else {
+            return maleVoices.contains(configured) ? configured : "Charon"
+        }
+    }
+
+    private func fetchGeminiTTS(text: String, apiKey: String, model: String, voiceName: String, isFemale: Bool) -> Data? {
         let candidates = model == "gemini-2.5-flash-preview-tts"
             ? [model, "gemini-3.8-flash-tts"]
             : [model, "gemini-2.5-flash-preview-tts"]
 
-        let prompt = "Đọc đoạn tiếng Việt sau bằng giọng nam trầm, điềm tĩnh, lịch lãm, rõ ràng và trôi chảy như trợ lý AI J.A.R.V.I.S. của Tony Stark:\n\n\(text)"
+        let prompt = isFemale
+            ? "Đọc đoạn tiếng Việt sau bằng giọng nữ trẻ trung, nhẹ nhàng, êm tai, tự nhiên, trôi chảy và mượt mà:\n\n\(text)"
+            : "Đọc đoạn tiếng Việt sau bằng giọng nam trầm, điềm tĩnh, lịch lãm, rõ ràng và trôi chảy như trợ lý AI J.A.R.V.I.S.:\n\n\(text)"
 
         for candidateModel in candidates {
             let encodedModel = candidateModel.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? candidateModel
@@ -564,7 +673,7 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
 
     // MARK: - Offline iOS Vietnamese Fallback
 
-    private func speakOfflineIOS(_ text: String, rateMultiplier: Float, jarvisTone: Bool) {
+    private func speakOfflineIOS(_ text: String, rateMultiplier: Float, youngFemale: Bool) {
         DispatchQueue.main.async {
             if self.synthesizer.isSpeaking {
                 self.synthesizer.stopSpeaking(at: .immediate)
@@ -576,9 +685,9 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
 
             let utterance = AVSpeechUtterance(string: text)
             utterance.voice = self.preferredVietnameseVoice()
-            let scaledRate = AVSpeechUtteranceDefaultSpeechRate * min(1.30, max(0.75, rateMultiplier))
+            let scaledRate = AVSpeechUtteranceDefaultSpeechRate * min(1.25, max(0.75, rateMultiplier))
             utterance.rate = min(AVSpeechUtteranceMaximumSpeechRate, max(AVSpeechUtteranceMinimumSpeechRate, scaledRate))
-            utterance.pitchMultiplier = jarvisTone ? 0.80 : 1.0
+            utterance.pitchMultiplier = youngFemale ? 1.06 : 0.80
             utterance.volume = 1.0
 
             self.onSpeakingStateChanged?(true)
@@ -597,15 +706,19 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
         meterTimer = nil
         onAudioLevelChanged?(0.0)
         onSpeakingStateChanged?(false)
-        deactivateAudioSession()
+        DispatchQueue.main.async {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
 
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechSynthesizer) {
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
         meterTimer?.invalidate()
         meterTimer = nil
         onAudioLevelChanged?(0.0)
         onSpeakingStateChanged?(false)
-        deactivateAudioSession()
+        DispatchQueue.main.async {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
 
     // MARK: - Helpers
@@ -628,8 +741,9 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
         }
     }
 
-    private func deactivateAudioSession() {
+    private func deactivateAudioSession(generation expectedGen: Int) {
         DispatchQueue.main.async {
+            guard self.isCurrent(expectedGen) else { return }
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
     }
@@ -668,7 +782,7 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
     }
 
     private func splitIntoSpeechChunks(_ text: String, maxLength: Int) -> [String] {
-        let separators = CharacterSet(charactersIn: ".!?;")
+        let separators = CharacterSet(charactersIn: ".!?")
         var sentences: [String] = []
         var current = ""
         for ch in text {
@@ -699,17 +813,38 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
                     chunks.append(buffer)
                     buffer = ""
                 }
-                let words = sentence.split(separator: " ")
+                // Prefer splitting long sentences on commas first for natural breathing
+                let clauses = sentence.split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces) }
                 var part = ""
-                for w in words {
-                    let ws = String(w)
-                    if part.isEmpty {
-                        part = ws
-                    } else if part.count + 1 + ws.count <= maxLength {
-                        part += " " + ws
+                for clause in clauses where !clause.isEmpty {
+                    if clause.count <= maxLength {
+                        if part.isEmpty {
+                            part = clause
+                        } else if part.count + 2 + clause.count <= maxLength {
+                            part += ", " + clause
+                        } else {
+                            chunks.append(part)
+                            part = clause
+                        }
                     } else {
-                        chunks.append(part)
-                        part = ws
+                        if !part.isEmpty {
+                            chunks.append(part)
+                            part = ""
+                        }
+                        let words = clause.split(separator: " ")
+                        var wpart = ""
+                        for w in words {
+                            let ws = String(w)
+                            if wpart.isEmpty {
+                                wpart = ws
+                            } else if wpart.count + 1 + ws.count <= maxLength {
+                                wpart += " " + ws
+                            } else {
+                                chunks.append(wpart)
+                                wpart = ws
+                            }
+                        }
+                        if !wpart.isEmpty { chunks.append(wpart) }
                     }
                 }
                 if !part.isEmpty { chunks.append(part) }

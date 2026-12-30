@@ -63,15 +63,16 @@ final class SPPreferenceStorage: ObservableObject {
     @Published(key: "customBaseURL", registry: kSiriPlusPrefsRegistry) var customBaseURL: String = ""
     @Published(key: "customModel", registry: kSiriPlusPrefsRegistry) var customModel: String = ""
 
-    // J.A.R.V.I.S. v3.1 persona, smooth male Vietnamese voice & Iron Man 3 Arc Reactor HUD
+    // J.A.R.V.I.S. v3.3 persona, young smooth female Vietnamese voice & Iron Man 3 Arc Reactor HUD
     @Published(key: "vietnameseMode", registry: kSiriPlusPrefsRegistry) var vietnameseMode: Bool = true
     @Published(key: "vietnameseVoice", registry: kSiriPlusPrefsRegistry) var vietnameseVoice: Bool = true
     @Published(key: "jarvisPersona", registry: kSiriPlusPrefsRegistry) var jarvisPersona: Bool = true
-    @Published(key: "ttsEngine", registry: kSiriPlusPrefsRegistry) var ttsEngine: String = "JarvisDSP"
-    @Published(key: "geminiTTSVoice", registry: kSiriPlusPrefsRegistry) var geminiTTSVoice: String = "Charon"
+    @Published(key: "ttsEngine", registry: kSiriPlusPrefsRegistry) var ttsEngine: String = "YoungFemale"
+    @Published(key: "geminiTTSVoice", registry: kSiriPlusPrefsRegistry) var geminiTTSVoice: String = "Aoede"
     @Published(key: "geminiTTSModel", registry: kSiriPlusPrefsRegistry) var geminiTTSModel: String = "gemini-2.5-flash-preview-tts"
+    @Published(key: "femalePitchCents", registry: kSiriPlusPrefsRegistry) var femalePitchCents: Double = 50.0
     @Published(key: "jarvisPitchCents", registry: kSiriPlusPrefsRegistry) var jarvisPitchCents: Double = -260.0
-    @Published(key: "speechRate", registry: kSiriPlusPrefsRegistry) var speechRate: Double = 1.04
+    @Published(key: "speechRate", registry: kSiriPlusPrefsRegistry) var speechRate: Double = 1.00
     @Published(key: "showFloatingButton", registry: kSiriPlusPrefsRegistry) var showFloatingButton: Bool = true
 
     // Device & Brain tool toggles
