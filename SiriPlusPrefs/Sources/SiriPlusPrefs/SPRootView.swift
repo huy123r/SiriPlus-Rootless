@@ -29,279 +29,283 @@ struct SPRootView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                // Enable / Disable Tweak
-                SPToggleView(isOn: $preferences.tweakEnabled) {
-                    HStack {
-                        Image(systemName: "power")
-                        Text("Enable SiriPlus")
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Image(systemName: preferences.tweakEnabled ? "checkmark.circle" : "xmark.circle")
-                            .foregroundColor(preferences.tweakEnabled ? .green : .red)
-                    }
-                }
-
-                // J.A.R.V.I.S. Mark VI Arc Reactor & Voice Settings (v3.0)
-                SPToggleView(isOn: $preferences.showFloatingButton) {
-                    HStack {
-                        Image(systemName: "scope")
-                        Text("Nút nổi Lò Phản Ứng J.A.R.V.I.S.")
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Image(systemName: preferences.showFloatingButton ? "checkmark.circle" : "xmark.circle")
-                            .foregroundColor(preferences.showFloatingButton ? .green : .red)
-                    }
-                }
-
-                Button(action: {
-                    SPNotificationManager.postNotification(name: "com.uckermark.siriplus/open_panel")
-                }) {
-                    HStack {
-                        Image(systemName: "mic.circle.fill")
-                            .foregroundColor(.blue)
-                        Text("Mở Bảng HUD J.A.R.V.I.S. (Hội thoại & Trí não)")
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .modifier(SPElementStyle())
-                }
-
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Image(systemName: "waveform")
-                        Text("J.A.R.V.I.S. & Giọng Tiếng Việt")
-                            .fontWeight(.semibold)
-                    }
-
-                    Toggle("Phong cách J.A.R.V.I.S. (xưng Tôi / Ngài)", isOn: $preferences.jarvisPersona)
-                    Toggle("Trả lời bằng Tiếng Việt", isOn: $preferences.vietnameseMode)
-                    Toggle("Bật giọng đọc Tiếng Việt", isOn: $preferences.vietnameseVoice)
-
-                    if preferences.vietnameseVoice {
-                        Divider()
+                Group {
+                    // Enable / Disable Tweak
+                    SPToggleView(isOn: $preferences.tweakEnabled) {
                         HStack {
-                            Text("Giọng đọc")
-                            Spacer()
-                            Picker(preferences.ttsEngine, selection: $preferences.ttsEngine) {
-                                Text("J.A.R.V.I.S. Nam trầm (Miễn phí, mọi key)").tag("JarvisDSP")
-                                Text("J.A.R.V.I.S. Gemini Studio (Dùng key Gemini)").tag("JarvisGemini")
-                                Text("Google Tiếng Việt tự nhiên (Nữ)").tag("Google")
-                                Text("iOS Offline (Linh)").tag("iOS")
-                            }
-                            .pickerStyle(MenuPickerStyle())
+                            Image(systemName: "power")
+                            Text("Enable SiriPlus")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Image(systemName: preferences.tweakEnabled ? "checkmark.circle" : "xmark.circle")
+                                .foregroundColor(preferences.tweakEnabled ? .green : .red)
+                        }
+                    }
+
+                    // J.A.R.V.I.S. Mark XLII Arc Reactor & Voice Settings (v3.1)
+                    SPToggleView(isOn: $preferences.showFloatingButton) {
+                        HStack {
+                            Image(systemName: "scope")
+                            Text("Nút nổi Lò Phản Ứng J.A.R.V.I.S.")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Image(systemName: preferences.showFloatingButton ? "checkmark.circle" : "xmark.circle")
+                                .foregroundColor(preferences.showFloatingButton ? .green : .red)
+                        }
+                    }
+
+                    Button(action: {
+                        SPNotificationManager.postNotification(name: "com.uckermark.siriplus/open_panel")
+                    }) {
+                        HStack {
+                            Image(systemName: "mic.circle.fill")
+                                .foregroundColor(.blue)
+                            Text("Mở Bảng HUD J.A.R.V.I.S. (Hội thoại & Trí não)")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .modifier(SPElementStyle())
+                    }
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Image(systemName: "waveform")
+                            Text("J.A.R.V.I.S. & Giọng Tiếng Việt")
+                                .fontWeight(.semibold)
                         }
 
-                        if preferences.ttsEngine == "JarvisGemini" {
+                        Toggle("Phong cách J.A.R.V.I.S. (xưng Tôi / Ngài)", isOn: $preferences.jarvisPersona)
+                        Toggle("Trả lời bằng Tiếng Việt", isOn: $preferences.vietnameseMode)
+                        Toggle("Bật giọng đọc Tiếng Việt", isOn: $preferences.vietnameseVoice)
+
+                        if preferences.vietnameseVoice {
+                            Divider()
                             HStack {
-                                Text("Giọng nam Gemini")
+                                Text("Giọng đọc")
                                 Spacer()
-                                Picker(preferences.geminiTTSVoice, selection: $preferences.geminiTTSVoice) {
-                                    Text("Charon (Trầm, điềm tĩnh)").tag("Charon")
-                                    Text("Orus (Chững chạc, dứt khoát)").tag("Orus")
-                                    Text("Fenrir (Mạnh mẽ)").tag("Fenrir")
+                                Picker(preferences.ttsEngine, selection: $preferences.ttsEngine) {
+                                    Text("J.A.R.V.I.S. Nam trầm (Miễn phí, mọi key)").tag("JarvisDSP")
+                                    Text("J.A.R.V.I.S. Gemini Studio (Dùng key Gemini)").tag("JarvisGemini")
+                                    Text("Google Tiếng Việt tự nhiên (Nữ)").tag("Google")
+                                    Text("iOS Offline (Linh)").tag("iOS")
                                 }
                                 .pickerStyle(MenuPickerStyle())
                             }
-                            TextField("gemini-2.5-flash-preview-tts", text: $preferences.geminiTTSModel)
-                                .textFieldStyle(RoundedBorderTextFieldStyle())
-                                .autocapitalization(.none)
-                                .disableAutocorrection(true)
-                        }
 
-                        if preferences.ttsEngine == "JarvisDSP" {
+                            if preferences.ttsEngine == "JarvisGemini" {
+                                HStack {
+                                    Text("Giọng nam Gemini")
+                                    Spacer()
+                                    Picker(preferences.geminiTTSVoice, selection: $preferences.geminiTTSVoice) {
+                                        Text("Charon (Trầm, điềm tĩnh)").tag("Charon")
+                                        Text("Orus (Chững chạc, dứt khoát)").tag("Orus")
+                                        Text("Fenrir (Mạnh mẽ)").tag("Fenrir")
+                                    }
+                                    .pickerStyle(MenuPickerStyle())
+                                }
+                                TextField("gemini-2.5-flash-preview-tts", text: $preferences.geminiTTSModel)
+                                    .textFieldStyle(RoundedBorderTextFieldStyle())
+                                    .autocapitalization(.none)
+                                    .disableAutocorrection(true)
+                            }
+
+                            if preferences.ttsEngine == "JarvisDSP" {
+                                HStack {
+                                    Image(systemName: "tuningfork")
+                                    Text(String(format: "Độ trầm giọng nam: %.0f cents", preferences.jarvisPitchCents))
+                                        .font(.subheadline)
+                                }
+                                Slider(value: $preferences.jarvisPitchCents, in: -420.0...0.0, step: 20.0)
+                            }
+
                             HStack {
-                                Image(systemName: "tuningfork")
-                                Text(String(format: "Độ trầm giọng nam: %.0f cents", preferences.jarvisPitchCents))
+                                Image(systemName: "gauge")
+                                Text(String(format: "Tốc độ đọc: %.2fx", preferences.speechRate))
                                     .font(.subheadline)
                             }
-                            Slider(value: $preferences.jarvisPitchCents, in: -420.0...0.0, step: 20.0)
+                            Slider(value: $preferences.speechRate, in: 0.8...1.5, step: 0.05)
                         }
+                    }
+                    .modifier(SPElementStyle())
 
+                    // Backend & Provider Selection Card
+                    VStack(alignment: .leading, spacing: 10) {
                         HStack {
-                            Image(systemName: "gauge")
-                            Text(String(format: "Tốc độ đọc: %.2fx", preferences.speechRate))
-                                .font(.subheadline)
+                            Image(systemName: "cpu")
+                            Text("Backend")
+                                .fontWeight(.semibold)
                         }
-                        Slider(value: $preferences.speechRate, in: 0.8...1.5, step: 0.05)
-                    }
-                }
-                .modifier(SPElementStyle())
 
-                // Backend & Provider Selection Card
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Image(systemName: "cpu")
-                        Text("Backend")
-                            .fontWeight(.semibold)
-                    }
+                        Picker("Backend", selection: $preferences.selectedBackend) {
+                            Text("API Key (Free / Own)").tag("Advanced")
+                            Text("Managed").tag("Managed")
+                        }
+                        .pickerStyle(SegmentedPickerStyle())
+                        .onChange(of: preferences.selectedBackend) { newValue in
+                            if newValue == "Advanced" && !preferences.welcomeAlertShown {
+                                preferences.welcomeAlertShown = true
+                                activeAlert = .welcome
+                            }
+                        }
 
-                    Picker("Backend", selection: $preferences.selectedBackend) {
-                        Text("API Key (Free / Own)").tag("Advanced")
-                        Text("Managed").tag("Managed")
-                    }
-                    .pickerStyle(SegmentedPickerStyle())
-                    .onChange(of: preferences.selectedBackend) { newValue in
-                        if newValue == "Advanced" && !preferences.welcomeAlertShown {
-                            preferences.welcomeAlertShown = true
-                            activeAlert = .welcome
+                        if preferences.selectedBackend == "Advanced" {
+                            Divider()
+
+                            HStack {
+                                Text("AI Provider")
+                                Spacer()
+                                Picker(preferences.selectedAI, selection: $preferences.selectedAI) {
+                                    Text("Gemini (Free)").tag("Gemini")
+                                    Text("Groq (Free)").tag("Groq")
+                                    Text("OpenRouter (Free)").tag("OpenRouter")
+                                    Text("ChatGPT (OpenAI)").tag("ChatGPT")
+                                    Text("Custom OpenAI API").tag("Custom")
+                                }
+                                .pickerStyle(MenuPickerStyle())
+                            }
+
+                            Divider()
+
+                            modelSelectorView()
                         }
                     }
+                    .modifier(SPElementStyle())
 
+                    // Per-Provider Saved API Key Card (each provider remembers its own key automatically)
                     if preferences.selectedBackend == "Advanced" {
-                        Divider()
-
-                        HStack {
-                            Text("AI Provider")
-                            Spacer()
-                            Picker(preferences.selectedAI, selection: $preferences.selectedAI) {
-                                Text("Gemini (Free)").tag("Gemini")
-                                Text("Groq (Free)").tag("Groq")
-                                Text("OpenRouter (Free)").tag("OpenRouter")
-                                Text("ChatGPT (OpenAI)").tag("ChatGPT")
-                                Text("Custom OpenAI API").tag("Custom")
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                Image(systemName: "key")
+                                Text("\(preferences.selectedAI) API Key")
+                                    .fontWeight(.semibold)
+                                Spacer()
+                                Button(action: { activeAlert = .apiKeyInfo }) {
+                                    Image(systemName: "info.circle")
+                                        .foregroundColor(.blue)
+                                }
                             }
-                            .pickerStyle(MenuPickerStyle())
+
+                            SecureField(
+                                preferences.selectedAI == "Custom" ? "Optional for local servers" : "Dán \(preferences.selectedAI) API Key (tự lưu riêng)",
+                                text: activeProviderAPIKeyBinding()
+                            )
+                            .id("apikey-\(preferences.selectedAI)")
+                            .textFieldStyle(RoundedBorderTextFieldStyle())
+                            .autocapitalization(.none)
+                            .disableAutocorrection(true)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .stroke(
+                                        (activeProviderAPIKeyBinding().wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && preferences.selectedAI != "Custom")
+                                            ? Color.red : Color.clear,
+                                        lineWidth: 2
+                                    )
+                            )
+
+                            let savedList = savedKeyProvidersSummary()
+                            if !savedList.isEmpty {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "checkmark.shield.fill")
+                                        .foregroundColor(.green)
+                                        .font(.caption)
+                                    Text("Đã lưu sẵn key: \(savedList)")
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                }
+                            }
                         }
-
-                        Divider()
-
-                        modelSelectorView()
+                        .modifier(SPElementStyle())
                     }
                 }
-                .modifier(SPElementStyle())
 
-                // Per-Provider Saved API Key Card (each provider remembers its own key automatically)
-                if preferences.selectedBackend == "Advanced" {
+                Group {
+                    // Context Length Slider (shown in Advanced mode)
+                    if preferences.selectedBackend == "Advanced" {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                Image(systemName: "bubble.left.and.bubble.right")
+                                Text(String(format: "Context length: %d", Int(preferences.contextLength)))
+                                    .fontWeight(.semibold)
+                                Spacer()
+                                Button(action: { activeAlert = .contextInfo }) {
+                                    Image(systemName: "info.circle")
+                                        .foregroundColor(.blue)
+                                }
+                            }
+
+                            Slider(value: $preferences.contextLength, in: 512.0...8192.0, step: 512.0)
+                        }
+                        .modifier(SPElementStyle())
+                    }
+
+                    // Custom Instructions Card
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
-                            Image(systemName: "key")
-                            Text("\(preferences.selectedAI) API Key")
+                            Image(systemName: "text.book.closed")
+                            Text("Custom Instructions")
                                 .fontWeight(.semibold)
                             Spacer()
-                            Button(action: { activeAlert = .apiKeyInfo }) {
+                            Button(action: { activeAlert = .customInstructionsInfo }) {
                                 Image(systemName: "info.circle")
                                     .foregroundColor(.blue)
                             }
                         }
 
-                        SecureField(
-                            preferences.selectedAI == "Custom" ? "Optional for local servers" : "Dán \(preferences.selectedAI) API Key (tự lưu riêng)",
-                            text: activeProviderAPIKeyBinding()
-                        )
-                        .id("apikey-\(preferences.selectedAI)")
-                        .textFieldStyle(RoundedBorderTextFieldStyle())
-                        .autocapitalization(.none)
-                        .disableAutocorrection(true)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6)
-                                .stroke(
-                                    (activeProviderAPIKeyBinding().wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && preferences.selectedAI != "Custom")
-                                        ? Color.red : Color.clear,
-                                    lineWidth: 2
-                                )
-                        )
-
-                        let savedList = savedKeyProvidersSummary()
-                        if !savedList.isEmpty {
-                            HStack(spacing: 6) {
-                                Image(systemName: "checkmark.shield.fill")
-                                    .foregroundColor(.green)
-                                    .font(.caption)
-                                Text("Đã lưu sẵn key: \(savedList)")
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
-                            }
-                        }
+                        TextField("Optional", text: $preferences.customInstructions)
+                            .textFieldStyle(RoundedBorderTextFieldStyle())
                     }
                     .modifier(SPElementStyle())
-                }
 
-                // Context Length Slider (shown in Advanced mode)
-                if preferences.selectedBackend == "Advanced" {
+                    // Temperature Slider Card
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
-                            Image(systemName: "bubble.left.and.bubble.right")
-                            Text(String(format: "Context length: %d", Int(preferences.contextLength)))
+                            Image(systemName: temperatureIcon)
+                            Text(String(format: "Temperature: %.1f", preferences.temperature))
                                 .fontWeight(.semibold)
                             Spacer()
-                            Button(action: { activeAlert = .contextInfo }) {
+                            Button(action: { activeAlert = .temperatureInfo }) {
                                 Image(systemName: "info.circle")
                                     .foregroundColor(.blue)
                             }
                         }
 
-                        Slider(value: $preferences.contextLength, in: 512.0...8192.0, step: 512.0)
+                        Slider(value: $preferences.temperature, in: 0.0...1.0, step: 0.1)
                     }
                     .modifier(SPElementStyle())
-                }
 
-                // Custom Instructions Card
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Image(systemName: "text.book.closed")
-                        Text("Custom Instructions")
-                            .fontWeight(.semibold)
-                        Spacer()
-                        Button(action: { activeAlert = .customInstructionsInfo }) {
-                            Image(systemName: "info.circle")
-                                .foregroundColor(.blue)
+                    // Functions Navigation
+                    NavigationLink(destination: SPFunctionView(preferences: preferences)) {
+                        HStack {
+                            Image(systemName: "wrench.and.screwdriver")
+                            Text("Functions")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Image(systemName: "chevron.right")
+                                .foregroundColor(.secondary)
                         }
+                        .modifier(SPElementStyle())
                     }
 
-                    TextField("Optional", text: $preferences.customInstructions)
-                        .textFieldStyle(RoundedBorderTextFieldStyle())
-                }
-                .modifier(SPElementStyle())
-
-                // Temperature Slider Card
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Image(systemName: temperatureIcon)
-                        Text(String(format: "Temperature: %.1f", preferences.temperature))
-                            .fontWeight(.semibold)
-                        Spacer()
-                        Button(action: { activeAlert = .temperatureInfo }) {
-                            Image(systemName: "info.circle")
-                                .foregroundColor(.blue)
+                    // Reset Chat Context Button
+                    Button(action: {
+                        SPNotificationManager.postNotification(name: "com.uckermark.siriplus/reset")
+                        activeAlert = .resetConfirmation
+                    }) {
+                        HStack {
+                            Image(systemName: "wand.and.stars")
+                            Text("Reset chat context")
+                                .frame(maxWidth: .infinity, alignment: .leading)
                         }
+                        .modifier(SPElementStyle())
                     }
 
-                    Slider(value: $preferences.temperature, in: 0.0...1.0, step: 0.1)
-                }
-                .modifier(SPElementStyle())
-
-                // Functions Navigation
-                NavigationLink(destination: SPFunctionView(preferences: preferences)) {
-                    HStack {
-                        Image(systemName: "wrench.and.screwdriver")
-                        Text("Functions")
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Image(systemName: "chevron.right")
-                            .foregroundColor(.secondary)
+                    // Credits Navigation
+                    NavigationLink(destination: SPCreditsView()) {
+                        HStack {
+                            Image(systemName: "person.3")
+                            Text("Credits")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Image(systemName: "chevron.right")
+                                .foregroundColor(.secondary)
+                        }
+                        .modifier(SPElementStyle())
                     }
-                    .modifier(SPElementStyle())
-                }
-
-                // Reset Chat Context Button
-                Button(action: {
-                    SPNotificationManager.postNotification(name: "com.uckermark.siriplus/reset")
-                    activeAlert = .resetConfirmation
-                }) {
-                    HStack {
-                        Image(systemName: "wand.and.stars")
-                        Text("Reset chat context")
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .modifier(SPElementStyle())
-                }
-
-                // Credits Navigation
-                NavigationLink(destination: SPCreditsView()) {
-                    HStack {
-                        Image(systemName: "person.3")
-                        Text("Credits")
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Image(systemName: "chevron.right")
-                            .foregroundColor(.secondary)
-                    }
-                    .modifier(SPElementStyle())
                 }
             }
             .padding(.all)
