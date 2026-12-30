@@ -139,7 +139,7 @@ final class GeminiAPI {
         let systemPrompt = settings.systemPrompt(includeDeviceTools: true)
         var generationConfig: [String: Any] = [
             "temperature": overrideTemperature ?? settings.temperature,
-            "maxOutputTokens": 600
+            "maxOutputTokens": 1024
         ]
 
         // Disable / minimize hidden reasoning tokens so Gemini Flash replies in ~0.8-1.5s instead of 10-15s!

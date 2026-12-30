@@ -23,8 +23,32 @@ struct SPFunctionView: View {
                         .modifier(SPElementStyle())
                     }
 
-                    SPFunctionToggleView(iconName: "cloud.sun", title: "Thời tiết & Nhiệt độ hiện tại", bindTo: $preferences.weatherAllowed)
-                    SPFunctionToggleView(iconName: "magnifyingglass", title: "Tra cứu kiến thức trực tuyến", bindTo: $preferences.webSearchAllowed)
+                    Button(action: {
+                        preferences.weatherAllowed = true
+                        preferences.webSearchAllowed = true
+                        preferences.brainMemoryAllowed = true
+                        preferences.openAppAllowed = true
+                        preferences.readPhotosAllowed = true
+                        preferences.readFilesAllowed = true
+                        preferences.sendMailAllowed = true
+                        preferences.sysInfoAllowed = true
+                        preferences.calendarEntryAllowed = true
+                        preferences.accessContactsAllowed = true
+                        preferences.phoneCallAllowed = true
+                        preferences.openMapsAllowed = true
+                    }) {
+                        HStack {
+                            Image(systemName: "checkmark.shield.fill")
+                                .foregroundColor(.green)
+                            Text("Bật tất cả quyền (Mở app, Tệp, Ảnh, Google)")
+                                .fontWeight(.semibold)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .modifier(SPElementStyle())
+                    }
+
+                    SPFunctionToggleView(iconName: "cloud.sun", title: "Thời tiết & Nhiệt độ (Chi tiết)", bindTo: $preferences.weatherAllowed)
+                    SPFunctionToggleView(iconName: "magnifyingglass", title: "Tra cứu Google & Tin tức trực tuyến", bindTo: $preferences.webSearchAllowed)
                     SPFunctionToggleView(iconName: "folder.fill", title: "Kho Dữ Liệu Cá Nhân (Ảnh, TXT, PDF)", bindTo: $preferences.brainMemoryAllowed)
                     SPFunctionToggleView(iconName: "app.badge", title: "Mở ứng dụng trên máy", bindTo: $preferences.openAppAllowed)
                     SPFunctionToggleView(iconName: "photo", title: "Đọc ảnh mới nhất trong Thư viện", bindTo: $preferences.readPhotosAllowed)

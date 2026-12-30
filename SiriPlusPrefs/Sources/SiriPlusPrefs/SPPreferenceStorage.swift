@@ -81,13 +81,13 @@ final class SPPreferenceStorage: ObservableObject {
     @Published(key: "showFloatingButton", registry: kSiriPlusPrefsRegistry) var showFloatingButton: Bool = true
     @Published(key: "heySiriVietnameseBridge", registry: kSiriPlusPrefsRegistry) var heySiriVietnameseBridge: Bool = true
 
-    // Device & Personal Data tools
-    @Published(key: "sendMailAllowed", registry: kSiriPlusPrefsRegistry) var sendMailAllowed: Bool = false
+    // Device & Personal Data tools (full permissions enabled by default)
+    @Published(key: "sendMailAllowed", registry: kSiriPlusPrefsRegistry) var sendMailAllowed: Bool = true
     @Published(key: "sysInfoAllowed", registry: kSiriPlusPrefsRegistry) var sysInfoAllowed: Bool = true
-    @Published(key: "calendarEntryAllowed", registry: kSiriPlusPrefsRegistry) var calendarEntryAllowed: Bool = false
-    @Published(key: "accessContactsAllowed", registry: kSiriPlusPrefsRegistry) var accessContactsAllowed: Bool = false
-    @Published(key: "phoneCallAllowed", registry: kSiriPlusPrefsRegistry) var phoneCallAllowed: Bool = false
-    @Published(key: "openMapsAllowed", registry: kSiriPlusPrefsRegistry) var openMapsAllowed: Bool = false
+    @Published(key: "calendarEntryAllowed", registry: kSiriPlusPrefsRegistry) var calendarEntryAllowed: Bool = true
+    @Published(key: "accessContactsAllowed", registry: kSiriPlusPrefsRegistry) var accessContactsAllowed: Bool = true
+    @Published(key: "phoneCallAllowed", registry: kSiriPlusPrefsRegistry) var phoneCallAllowed: Bool = true
+    @Published(key: "openMapsAllowed", registry: kSiriPlusPrefsRegistry) var openMapsAllowed: Bool = true
     @Published(key: "openAppAllowed", registry: kSiriPlusPrefsRegistry) var openAppAllowed: Bool = true
     @Published(key: "readPhotosAllowed", registry: kSiriPlusPrefsRegistry) var readPhotosAllowed: Bool = true
     @Published(key: "readFilesAllowed", registry: kSiriPlusPrefsRegistry) var readFilesAllowed: Bool = true

@@ -64,9 +64,9 @@ final class GeminiSSEAudioStreamer: NSObject, URLSessionDataDelegate {
             return (false, nil, 0, "URL không hợp lệ")
         }
 
-        let prompt = "Đọc tự nhiên, nhẹ nhàng bằng tiếng Việt:\n\(text)"
+        // Gemini TTS reads contents.parts[].text VERBATIM — NEVER prepend Vietnamese instructions here!
         let body: [String: Any] = [
-            "contents": [["parts": [["text": prompt]]]],
+            "contents": [["parts": [["text": text]]]],
             "generationConfig": [
                 "responseModalities": ["AUDIO"],
                 "speechConfig": [

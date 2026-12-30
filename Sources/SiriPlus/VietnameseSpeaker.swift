@@ -708,9 +708,9 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
             return (nil, 0, "URL không hợp lệ")
         }
 
-        let prompt = "Đọc tự nhiên, nhẹ nhàng bằng tiếng Việt:\n\(text)"
+        // Gemini TTS reads contents.parts[].text VERBATIM — NEVER prepend instructions into text!
         let body: [String: Any] = [
-            "contents": [["parts": [["text": prompt]]]],
+            "contents": [["parts": [["text": text]]]],
             "generationConfig": [
                 "responseModalities": ["AUDIO"],
                 "speechConfig": [
@@ -1179,6 +1179,8 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
             .replacingOccurrences(of: "*", with: "")
             .replacingOccurrences(of: "`", with: "")
             .replacingOccurrences(of: "#", with: "")
+            .replacingOccurrences(of: "<", with: "")
+            .replacingOccurrences(of: ">", with: "")
         while s.contains("\n\n") {
             s = s.replacingOccurrences(of: "\n\n", with: ". ")
         }

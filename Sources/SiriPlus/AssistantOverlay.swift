@@ -1243,6 +1243,8 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
 
     @objc func hidePanel() {
         view.endEditing(true)
+        ownerWindow?.isPanelPresented = false
+        ownerWindow?.resignKey()
         if !isOrbHandsFreeSession && (isRecording || audioRecorder != nil) {
             cancelRecording()
         }
@@ -1252,7 +1254,6 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
         }) { _ in
             self.backdropView.isHidden = true
             self.panelContainer.isHidden = true
-            self.ownerWindow?.isPanelPresented = false
             let prefs = PreferenceManager.shared.preferences
             self.setOrbVisible(prefs.tweakEnabled && prefs.showFloatingButton)
         }

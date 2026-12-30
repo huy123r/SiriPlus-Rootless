@@ -172,44 +172,92 @@ enum SiriPlusFunctions {
         }
     }
 
-    // MARK: - v3.3 Vietnamese Phonetic App Aliases & Direct App Launcher
+    // MARK: - v4.6 Vietnamese System & Third-Party App Aliases + Reliable Launcher
 
-    private static let vietnameseAppAliases: [String: String] = [
-        "cai dat": "com.apple.Preferences",
-        "settings": "com.apple.Preferences",
-        "anh": "com.apple.mobileslideshow",
-        "thu vien anh": "com.apple.mobileslideshow",
-        "photos": "com.apple.mobileslideshow",
-        "ghi chu": "com.apple.mobilenotes",
-        "notes": "com.apple.mobilenotes",
-        "tin nhan": "com.apple.MobileSMS",
-        "messages": "com.apple.MobileSMS",
-        "dien thoai": "com.apple.mobilephone",
-        "phone": "com.apple.mobilephone",
-        "may anh": "com.apple.camera",
-        "camera": "com.apple.camera",
-        "dong ho": "com.apple.mobiletimer",
-        "clock": "com.apple.mobiletimer",
-        "lich": "com.apple.mobilecal",
-        "calendar": "com.apple.mobilecal",
-        "ban do": "com.apple.Maps",
-        "maps": "com.apple.Maps",
-        "tep": "com.apple.DocumentsApp",
-        "files": "com.apple.DocumentsApp",
-        "nhac": "com.apple.Music",
-        "music": "com.apple.Music",
-        "may tinh": "com.apple.calculator",
-        "calculator": "com.apple.calculator",
-        "thoi tiet": "com.apple.weather",
-        "weather": "com.apple.weather",
-        "trinh duyet": "com.apple.mobilesafari",
-        "safari": "com.apple.mobilesafari",
-        "sa fa ri": "com.apple.mobilesafari",
-        "app store": "com.apple.AppStore",
-        "mail": "com.apple.mobilemail",
-        "thu": "com.apple.mobilemail",
-        "danh ba": "com.apple.MobileAddressBook",
-        "contacts": "com.apple.MobileAddressBook"
+    private static let vietnameseAppAliases: [String: (bundleID: String, displayName: String)] = [
+        "cai dat": ("com.apple.Preferences", "Cài đặt"),
+        "thiet lap": ("com.apple.Preferences", "Cài đặt"),
+        "settings": ("com.apple.Preferences", "Cài đặt"),
+        "anh": ("com.apple.mobileslideshow", "Ảnh"),
+        "hinh anh": ("com.apple.mobileslideshow", "Ảnh"),
+        "thu vien anh": ("com.apple.mobileslideshow", "Ảnh"),
+        "thu vien": ("com.apple.mobileslideshow", "Ảnh"),
+        "album anh": ("com.apple.mobileslideshow", "Ảnh"),
+        "album": ("com.apple.mobileslideshow", "Ảnh"),
+        "bo suu tap": ("com.apple.mobileslideshow", "Ảnh"),
+        "photos": ("com.apple.mobileslideshow", "Ảnh"),
+        "photo": ("com.apple.mobileslideshow", "Ảnh"),
+        "gallery": ("com.apple.mobileslideshow", "Ảnh"),
+        "ghi chu": ("com.apple.mobilenotes", "Ghi chú"),
+        "notes": ("com.apple.mobilenotes", "Ghi chú"),
+        "loi nhac": ("com.apple.reminders", "Lời nhắc"),
+        "nhac nho": ("com.apple.reminders", "Lời nhắc"),
+        "reminders": ("com.apple.reminders", "Lời nhắc"),
+        "ghi am": ("com.apple.VoiceMemos", "Ghi âm"),
+        "voice memos": ("com.apple.VoiceMemos", "Ghi âm"),
+        "tin nhan": ("com.apple.MobileSMS", "Tin nhắn"),
+        "sms": ("com.apple.MobileSMS", "Tin nhắn"),
+        "imessage": ("com.apple.MobileSMS", "Tin nhắn"),
+        "messages": ("com.apple.MobileSMS", "Tin nhắn"),
+        "dien thoai": ("com.apple.mobilephone", "Điện thoại"),
+        "phone": ("com.apple.mobilephone", "Điện thoại"),
+        "facetime": ("com.apple.facetime", "FaceTime"),
+        "may anh": ("com.apple.camera", "Camera"),
+        "chup anh": ("com.apple.camera", "Camera"),
+        "camera": ("com.apple.camera", "Camera"),
+        "dong ho": ("com.apple.mobiletimer", "Đồng hồ"),
+        "bao thuc": ("com.apple.mobiletimer", "Đồng hồ"),
+        "bam gio": ("com.apple.mobiletimer", "Đồng hồ"),
+        "clock": ("com.apple.mobiletimer", "Đồng hồ"),
+        "lich": ("com.apple.mobilecal", "Lịch"),
+        "calendar": ("com.apple.mobilecal", "Lịch"),
+        "ban do": ("com.apple.Maps", "Bản đồ"),
+        "maps": ("com.apple.Maps", "Bản đồ"),
+        "tep": ("com.apple.DocumentsApp", "Tệp"),
+        "quan ly tep": ("com.apple.DocumentsApp", "Tệp"),
+        "files": ("com.apple.DocumentsApp", "Tệp"),
+        "nhac": ("com.apple.Music", "Nhạc"),
+        "am nhac": ("com.apple.Music", "Nhạc"),
+        "apple music": ("com.apple.Music", "Nhạc"),
+        "music": ("com.apple.Music", "Nhạc"),
+        "may tinh": ("com.apple.calculator", "Máy tính"),
+        "calculator": ("com.apple.calculator", "Máy tính"),
+        "thoi tiet": ("com.apple.weather", "Thời tiết"),
+        "weather": ("com.apple.weather", "Thời tiết"),
+        "trinh duyet": ("com.apple.mobilesafari", "Safari"),
+        "safari": ("com.apple.mobilesafari", "Safari"),
+        "sa fa ri": ("com.apple.mobilesafari", "Safari"),
+        "app store": ("com.apple.AppStore", "App Store"),
+        "cua hang ung dung": ("com.apple.AppStore", "App Store"),
+        "cua hang": ("com.apple.AppStore", "App Store"),
+        "mail": ("com.apple.mobilemail", "Mail"),
+        "thu": ("com.apple.mobilemail", "Mail"),
+        "email": ("com.apple.mobilemail", "Mail"),
+        "danh ba": ("com.apple.MobileAddressBook", "Danh bạ"),
+        "contacts": ("com.apple.MobileAddressBook", "Danh bạ"),
+        "suc khoe": ("com.apple.Health", "Sức khỏe"),
+        "health": ("com.apple.Health", "Sức khỏe"),
+        "vi": ("com.apple.Passbook", "Ví"),
+        "wallet": ("com.apple.Passbook", "Ví"),
+        "phim tat": ("com.apple.shortcuts", "Phím tắt"),
+        "shortcuts": ("com.apple.shortcuts", "Phím tắt"),
+        "dich": ("com.apple.Translate", "Dịch"),
+        "dich thuat": ("com.apple.Translate", "Dịch"),
+        "translate": ("com.apple.Translate", "Dịch"),
+        "la ban": ("com.apple.compass", "La bàn"),
+        "compass": ("com.apple.compass", "La bàn"),
+        "sach": ("com.apple.iBooks", "Sách"),
+        "books": ("com.apple.iBooks", "Sách"),
+        "tim": ("com.apple.findmy", "Tìm"),
+        "find my": ("com.apple.findmy", "Tìm"),
+        "nha": ("com.apple.Home", "Nhà"),
+        "home": ("com.apple.Home", "Nhà"),
+        "chung khoan": ("com.apple.stocks", "Chứng khoán"),
+        "stocks": ("com.apple.stocks", "Chứng khoán"),
+        "meo": ("com.apple.tips", "Mẹo"),
+        "tips": ("com.apple.tips", "Mẹo"),
+        "podcast": ("com.apple.podcasts", "Podcasts"),
+        "podcasts": ("com.apple.podcasts", "Podcasts")
     ]
 
     // Maps Vietnamese STT phonetic mishearings of popular apps to canonical search names
@@ -249,18 +297,76 @@ enum SiriPlusFunctions {
         "te le gram": "telegram",
         "tele": "telegram",
         "gio meo": "gmail",
-        "g mail": "gmail"
+        "g mail": "gmail",
+        "co rom": "chrome",
+        "chorm": "chrome",
+        "so pi": "shopee",
+        "shop pe": "shopee",
+        "cap cat": "capcut",
+        "si leo": "sileo",
+        "xi leo": "sileo",
+        "phiu gia": "filza",
+        "phin gia": "filza",
+        "phiu da": "filza",
+        "de bra": "zebra",
+        "net flix": "netflix",
+        "dis cord": "discord",
+        "chat gpt": "chatgpt"
     ]
+
+    private static func cleanAppTargetQuery(_ rawName: String) -> String {
+        var q = normalizeSearchText(rawName)
+            .replacingOccurrences(of: "[?!.,;:\"'()]", with: " ", options: .regularExpression)
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let removableTrailing = [
+            " giup toi", " giup minh", " cho toi", " cho minh", " dum toi", " dum minh",
+            " ho toi", " ho minh", " len", " ra", " di", " nhe", " nha", " nao", " ngay", " luon", " voi", " a"
+        ]
+        var changed = true
+        while changed {
+            changed = false
+            if vietnameseAppAliases[q] != nil { break }
+            for s in removableTrailing where q.hasSuffix(s) {
+                let candidate = String(q.dropLast(s.count)).trimmingCharacters(in: .whitespaces)
+                if !candidate.isEmpty {
+                    q = candidate
+                    changed = true
+                    break
+                }
+            }
+        }
+
+        let removableLeading = [
+            "ung dung ", "phan mem ", "chuong trinh ", "app ", "cai app ", "cai ung dung "
+        ]
+        changed = true
+        while changed {
+            changed = false
+            if vietnameseAppAliases[q] != nil { break }
+            for p in removableLeading where q.hasPrefix(p) {
+                let candidate = String(q.dropFirst(p.count)).trimmingCharacters(in: .whitespaces)
+                if !candidate.isEmpty {
+                    q = candidate
+                    changed = true
+                    break
+                }
+            }
+        }
+        return q
+    }
 
     static func resolveAppCandidate(named rawName: String) -> (bundleID: String, displayName: String)? {
         let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        let rawQuery = normalizeSearchText(trimmed)
-        let query = phoneticAppCanonical[rawQuery] ?? rawQuery
+        let cleaned = cleanAppTargetQuery(trimmed)
+        guard !cleaned.isEmpty else { return nil }
+        let query = phoneticAppCanonical[cleaned] ?? cleaned
 
-        // 1. Direct Apple system Vietnamese alias
-        if let aliasBundleID = vietnameseAppAliases[query] {
-            return (aliasBundleID, trimmed)
+        // 1. Direct Apple system Vietnamese/English alias
+        if let alias = vietnameseAppAliases[query] {
+            return (alias.bundleID, alias.displayName)
         }
 
         // 2. Search all installed apps via LSApplicationWorkspace
@@ -280,8 +386,10 @@ enum SiriPlusFunctions {
             }
 
             var score = max(jaroWinkler(query, normName), jaroWinkler(query, bundleTail))
-            if normName.contains(query) || (query.contains(normName) && normName.count >= 3) {
-                score = max(score, 0.92)
+            if normName.contains(query) && query.count >= 2 {
+                score = max(score, 0.93)
+            } else if query.contains(normName) && normName.count >= 4 && query.count <= normName.count + 5 {
+                score = max(score, 0.91)
             } else if bundleTail.contains(query) && query.count >= 3 {
                 score = max(score, 0.88)
             }
@@ -293,7 +401,7 @@ enum SiriPlusFunctions {
             }
         }
 
-        guard let targetBundleID = bestBundleID, bestScore >= 0.78 else {
+        guard let targetBundleID = bestBundleID, bestScore >= 0.76 else {
             return nil
         }
         return (targetBundleID, bestDisplayName)
@@ -309,6 +417,7 @@ enum SiriPlusFunctions {
             return (false, "Không tìm thấy ứng dụng '\(trimmed)' trên iPhone.")
         }
 
+        SiriPlusOverlayManager.shared.dismissPanelIfOpen()
         var opened = false
         let launch = { opened = ObjCBridge.openApplication(withBundleID: match.bundleID) }
         if Thread.isMainThread { launch() } else { DispatchQueue.main.sync(execute: launch) }
@@ -483,7 +592,9 @@ enum SiriPlusFunctions {
 
     enum DirectVietnameseIntent {
         case openApp(bundleID: String, displayName: String)
-        case weather(city: String?)
+        case weather(city: String?, detailed: Bool)
+        case webSearch(query: String)
+        case readLatestPhoto(question: String)
         case personalDocument(SavedDocumentItem)
     }
 
@@ -494,53 +605,80 @@ enum SiriPlusFunctions {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !norm.isEmpty else { return nil }
 
-        // 1. Direct Open-App intent: "mở youtube", "bật zalo", "vào facebook", "mờ du túp"...
+        // 1. Direct Open-App intent (flexible matching for polite prefixes/suffixes; blocks photo/file reading & how-to questions)
         if settings.openAppAllowed {
-            let openPrefixes = [
-                "hay mo ung dung ", "hay mo app ", "hay mo ",
-                "giup toi mo ung dung ", "giup toi mo app ", "giup toi mo ",
-                "cho toi mo ung dung ", "cho toi mo app ", "cho toi mo ",
-                "mo ung dung ", "mo app ", "mo phan mem ",
-                "bat ung dung ", "bat app ", "vao ung dung ", "vao app ",
-                "khoi dong ", "mo ", "mor ", "bat ", "vao "
+            let nonAppCues = [
+                "doc anh", "phan tich anh", "anh moi nhat", "xem anh moi", "chup man hinh",
+                "mo file ", "doc file", "doc tep", "bai hat ", "mo nhac cua", "video ", ".txt", ".pdf", ".docx",
+                "lam sao", "cach ", "tai sao", "vi sao", "o dau", "nhu the nao", "bi xoa", "bi loi", "khong mo duoc"
             ]
-            for prefix in openPrefixes {
-                if norm.hasPrefix(prefix) {
-                    var target = String(norm.dropFirst(prefix.count))
-                    let trailingFillers = [" giup toi", " cho toi", " dum toi", " ho toi", " di", " nhe", " nha", " nao", " ngay", " luon", " len", " ra"]
-                    for filler in trailingFillers {
-                        if target.hasSuffix(filler) {
-                            target = String(target.dropLast(filler.count))
-                        }
-                    }
-                    target = target.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !target.isEmpty && target.split(separator: " ").count <= 4 {
-                        if let match = resolveAppCandidate(named: target) {
+            let isSpecificFileOpen = norm.contains("mo tep ") && norm != "mo tep" && !norm.hasPrefix("mo ung dung tep") && !norm.hasPrefix("mo app tep")
+            let isLikelyReadingOrMedia = isSpecificFileOpen || nonAppCues.contains(where: { norm.contains($0) })
+            let wordCount = norm.split(separator: " ").count
+            if !isLikelyReadingOrMedia && wordCount <= 10 {
+                let pattern = "(?:^|\\b)(?:mo|mor|bat|vao|khoi dong|chay)\\s+(.+)$"
+                if let regex = try? NSRegularExpression(pattern: pattern, options: []),
+                   let m = regex.firstMatch(in: norm, options: [], range: NSRange(location: 0, length: (norm as NSString).length)),
+                   m.numberOfRanges > 1 {
+                    let rawTail = (norm as NSString).substring(with: m.range(at: 1))
+                    let cleanedTarget = cleanAppTargetQuery(rawTail)
+                    if !cleanedTarget.isEmpty && cleanedTarget.split(separator: " ").count <= 4 {
+                        if let match = resolveAppCandidate(named: cleanedTarget) {
                             return .openApp(bundleID: match.bundleID, displayName: match.displayName)
                         }
                     }
-                    break
                 }
             }
         }
 
-        // 2. Personal Brain Grounded Retrieval (always reloads fresh data; matches explicit AND implicit questions!)
-        if settings.brainMemoryAllowed {
-            if let matchedDoc = PersonalDataStore.shared.findDocument(matching: rawPrompt) {
-                return .personalDocument(matchedDoc)
-            }
-        }
-
-        // 3. Direct Weather / Temperature intent: guarantees weather NEVER misfires open_maps!
+        // 2. Direct Weather / Detailed Weather intent (runs BEFORE personal docs so weather is always live!)
         if settings.weatherAllowed {
             let weatherTriggers = [
                 "nhiet do", "thoi tiet", "bao nhieu do", "may do",
                 "du bao thoi tiet", "troi co mua", "hom nay co mua", "ngay mai co mua",
-                "troi nong khong", "troi lanh khong"
+                "troi nong khong", "troi lanh khong", "chi so uv", "do am hom nay"
             ]
             if weatherTriggers.contains(where: { norm.contains($0) }) {
+                let detailCues = [
+                    "chi tiet", "cu the", "day du", "theo gio", "tung gio", "buoi sang", "buoi trua",
+                    "buoi chieu", "buoi toi", "sang trua chieu toi", "uv", "do am", "ap suat",
+                    "tuan nay", "may ngay toi", "nhung ngay toi", "3 ngay", "nhieu ngay", "mat troi"
+                ]
+                let isDetailed = detailCues.contains(where: { norm.contains($0) })
                 let city = extractCityFromWeatherQuery(rawPrompt)
-                return .weather(city: city)
+                return .weather(city: city, detailed: isDetailed)
+            }
+        }
+
+        // 3. Explicit Google / Web Search intent ("tra google...", "tìm trên google...", "tìm kiếm trên mạng...")
+        if settings.webSearchAllowed {
+            let searchPrefixes = [
+                "tra cuu google ", "tra google ", "tim tren google ", "tim kiem tren google ",
+                "tim kiem google ", "search google ", "hoi google ", "tra cuu tren mang ",
+                "tim tren mang ", "tra mang ", "google "
+            ]
+            for sp in searchPrefixes {
+                if let range = norm.range(of: sp) {
+                    let q = String(norm[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if q.count >= 2 {
+                        return .webSearch(query: rawPrompt)
+                    }
+                }
+            }
+        }
+
+        // 4. Explicit Read Latest Photo intent
+        if settings.readPhotosAllowed {
+            let latestPhotoCues = ["doc anh moi nhat", "xem anh moi nhat", "phan tich anh moi nhat", "anh chup man hinh moi nhat"]
+            if latestPhotoCues.contains(where: { norm.contains($0) }) {
+                return .readLatestPhoto(question: rawPrompt)
+            }
+        }
+
+        // 5. Personal Brain Grounded Retrieval (always reloads fresh data; matches explicit AND implicit questions!)
+        if settings.brainMemoryAllowed {
+            if let matchedDoc = PersonalDataStore.shared.findDocument(matching: rawPrompt) {
+                return .personalDocument(matchedDoc)
             }
         }
 
@@ -557,8 +695,8 @@ enum SiriPlusFunctions {
             return nil
         }
         var candidate = ns.substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
-        // Strip trailing time/question words from extracted place
-        let stopRegex = try? NSRegularExpression(pattern: "(?i)\\b(hôm nay|ngày mai|hiện tại|bây giờ|lúc này|là bao nhiêu|bao nhiêu|thế nào|như thế nào|ra sao|không|nhỉ|nhé|ạ).*$", options: [])
+        // Strip trailing time/detail/question words from extracted place
+        let stopRegex = try? NSRegularExpression(pattern: "(?i)\\b(hôm nay|ngày mai|hiện tại|bây giờ|lúc này|chi tiết|cụ thể|đầy đủ|theo giờ|hơn|là bao nhiêu|bao nhiêu|thế nào|như thế nào|ra sao|không|nhỉ|nhé|đi|ạ).*$", options: [])
         if let stopRegex = stopRegex {
             candidate = stopRegex.stringByReplacingMatches(in: candidate, options: [], range: NSRange(location: 0, length: (candidate as NSString).length), withTemplate: "")
         }
@@ -571,9 +709,9 @@ enum SiriPlusFunctions {
         return candidate
     }
 
-    // MARK: - v3.0 Real-Time Weather (Open-Meteo + IP Geolocation — 100% Free, Zero Key)
+    // MARK: - v4.6 Real-Time & Detailed Hourly Weather (Open-Meteo + IP Geolocation — 100% Free, Zero Key)
 
-    static func getWeather(city rawCity: String?) -> String {
+    static func getWeather(city rawCity: String?, detailed: Bool = false) -> String {
         let cityQuery = (rawCity ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         var lat: Double?
         var lon: Double?
@@ -584,7 +722,7 @@ enum SiriPlusFunctions {
                let url = URL(string: "https://geocoding-api.open-meteo.com/v1/search?name=\(encoded)&count=1&language=vi") {
                 var req = URLRequest(url: url)
                 req.timeoutInterval = 10
-                let (data, _, _) = URLSession.shared.synchronousDataTask(with: req)
+                let (data, _, _) = SiriPlusHTTP.session.synchronousDataTask(with: req)
                 if let data = data,
                    let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
                    let results = json["results"] as? [[String: Any]],
@@ -601,7 +739,7 @@ enum SiriPlusFunctions {
             if let url = URL(string: "https://ipwho.is/") {
                 var req = URLRequest(url: url)
                 req.timeoutInterval = 8
-                let (data, _, _) = URLSession.shared.synchronousDataTask(with: req)
+                let (data, _, _) = SiriPlusHTTP.session.synchronousDataTask(with: req)
                 if let data = data,
                    let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
                    (json["success"] as? Bool) != false,
@@ -620,7 +758,7 @@ enum SiriPlusFunctions {
             if let url = URL(string: "http://ip-api.com/json/?fields=status,city,regionName,lat,lon") {
                 var req = URLRequest(url: url)
                 req.timeoutInterval = 8
-                let (data, _, _) = URLSession.shared.synchronousDataTask(with: req)
+                let (data, _, _) = SiriPlusHTTP.session.synchronousDataTask(with: req)
                 if let data = data,
                    let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
                    (json["status"] as? String) == "success",
@@ -637,14 +775,16 @@ enum SiriPlusFunctions {
             return "Không thể xác định vị trí để lấy dữ liệu thời tiết."
         }
 
-        let forecastURLStr = "https://api.open-meteo.com/v1/forecast?latitude=\(finalLat)&longitude=\(finalLon)&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=2"
+        let forecastURLStr = detailed
+            ? "https://api.open-meteo.com/v1/forecast?latitude=\(finalLat)&longitude=\(finalLon)&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,cloud_cover,surface_pressure&hourly=temperature_2m,precipitation_probability,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,uv_index_max,sunrise,sunset&timezone=auto&forecast_days=4"
+            : "https://api.open-meteo.com/v1/forecast?latitude=\(finalLat)&longitude=\(finalLon)&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=2"
         guard let forecastURL = URL(string: forecastURLStr) else {
             return "URL thời tiết không hợp lệ."
         }
 
         var wReq = URLRequest(url: forecastURL)
         wReq.timeoutInterval = 10
-        let (wData, _, wErr) = URLSession.shared.synchronousDataTask(with: wReq)
+        let (wData, _, wErr) = SiriPlusHTTP.session.synchronousDataTask(with: wReq)
         if let wErr = wErr {
             return "Lỗi lấy dữ liệu thời tiết: \(wErr.localizedDescription)"
         }
@@ -660,6 +800,71 @@ enum SiriPlusFunctions {
         let wind = current["wind_speed_10m"] as? Double ?? 0
         let code = current["weather_code"] as? Int ?? 0
         let condition = vietnameseWeatherDescription(for: code)
+
+        var lines: [String] = []
+        if detailed {
+            let clouds = current["cloud_cover"] as? Int
+            let pressure = current["surface_pressure"] as? Double
+            var nowLine = "Hiện tại tại \(placeName): \(String(format: "%.1f", temp))°C (cảm giác như \(String(format: "%.1f", feels))°C), \(condition), độ ẩm \(humidity)%, gió \(String(format: "%.1f", wind)) km/h"
+            if let clouds = clouds { nowLine += ", mây che phủ \(clouds)%" }
+            if let pressure = pressure { nowLine += ", áp suất \(String(format: "%.0f", pressure)) hPa" }
+            lines.append(nowLine + ".")
+
+            if let hourly = json["hourly"] as? [String: Any],
+               let hTemps = hourly["temperature_2m"] as? [Double],
+               let hRains = hourly["precipitation_probability"] as? [Int],
+               let hCodes = hourly["weather_code"] as? [Int] {
+                let slots: [(label: String, hourIdx: Int)] = [
+                    ("Sáng (07h)", 7),
+                    ("Trưa (12h)", 12),
+                    ("Chiều (17h)", 17),
+                    ("Tối (21h)", 21)
+                ]
+                var slotTexts: [String] = []
+                for slot in slots where slot.hourIdx < hTemps.count && slot.hourIdx < hRains.count && slot.hourIdx < hCodes.count {
+                    let t = String(format: "%.1f", hTemps[slot.hourIdx])
+                    let r = hRains[slot.hourIdx]
+                    let c = vietnameseWeatherDescription(for: hCodes[slot.hourIdx])
+                    slotTexts.append("\(slot.label): \(t)°C, \(c), khả năng mưa \(r)%")
+                }
+                if !slotTexts.isEmpty {
+                    lines.append("Chi tiết theo khung giờ hôm nay: " + slotTexts.joined(separator: "; ") + ".")
+                }
+            }
+
+            if let daily = json["daily"] as? [String: Any],
+               let maxArr = daily["temperature_2m_max"] as? [Double],
+               let minArr = daily["temperature_2m_min"] as? [Double],
+               let rainArr = daily["precipitation_probability_max"] as? [Int] {
+                let uvArr = daily["uv_index_max"] as? [Double] ?? []
+                let mmArr = daily["precipitation_sum"] as? [Double] ?? []
+                let sunriseArr = daily["sunrise"] as? [String] ?? []
+                let sunsetArr = daily["sunset"] as? [String] ?? []
+
+                if !maxArr.isEmpty && !minArr.isEmpty {
+                    var todayExtra = "Tổng quan hôm nay: thấp nhất \(String(format: "%.1f", minArr[0]))°C, cao nhất \(String(format: "%.1f", maxArr[0]))°C, khả năng mưa cao nhất \(rainArr.first ?? 0)%"
+                    if let mm = mmArr.first { todayExtra += ", tổng lượng mưa dự kiến \(String(format: "%.1f", mm)) mm" }
+                    if let uv = uvArr.first { todayExtra += ", chỉ số UV cao nhất \(String(format: "%.1f", uv))" }
+                    if let sr = sunriseArr.first?.split(separator: "T").last,
+                       let ss = sunsetArr.first?.split(separator: "T").last {
+                        todayExtra += ", mặt trời mọc lúc \(sr) và lặn lúc \(ss)"
+                    }
+                    lines.append(todayExtra + ".")
+                }
+
+                let dayLabels = ["Ngày mai", "Ngày kia", "3 ngày tới"]
+                var futureDays: [String] = []
+                for idx in 1..<min(4, min(maxArr.count, minArr.count)) {
+                    let lbl = dayLabels[idx - 1]
+                    let r = idx < rainArr.count ? rainArr[idx] : 0
+                    futureDays.append("\(lbl): \(String(format: "%.0f", minArr[idx]))–\(String(format: "%.0f", maxArr[idx]))°C, mưa \(r)%")
+                }
+                if !futureDays.isEmpty {
+                    lines.append("Dự báo các ngày tới: " + futureDays.joined(separator: "; ") + ".")
+                }
+            }
+            return lines.joined(separator: "\n")
+        }
 
         var report = "Thời tiết hiện tại tại \(placeName): \(String(format: "%.1f", temp))°C (cảm giác như \(String(format: "%.1f", feels))°C), \(condition), độ ẩm \(humidity)%, gió \(String(format: "%.1f", wind)) km/h."
 
@@ -695,7 +900,7 @@ enum SiriPlusFunctions {
         }
     }
 
-    // MARK: - v3.0 Free Web & Vietnamese Wikipedia Search
+    // MARK: - v4.6 Live 3-Tier Google Search (Gemini Google Search Grounding -> Google News VN RSS -> Wikipedia + DDG)
 
     static func webSearch(query: String) -> String {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -704,13 +909,35 @@ enum SiriPlusFunctions {
             return "Chưa có từ khóa tìm kiếm."
         }
 
+        // Tier 1: Real Live Google Search via Gemini Search Grounding (works even when main chat uses Groq!)
+        let geminiKey = PreferenceManager.shared.preferences.apiKey(for: "Gemini")
+        if !geminiKey.isEmpty {
+            if let grounded = searchViaGeminiGoogleGrounding(query: trimmed, apiKey: geminiKey), !grounded.isEmpty {
+                return "[Kết quả tìm kiếm trực tiếp trên Google]\n\(grounded)"
+            }
+        }
+
         var snippets: [String] = []
 
-        // 1. DuckDuckGo Instant Answer
+        // Tier 2: Official Google News Vietnam RSS (live Vietnamese news & current events, zero key, zero CAPTCHA)
+        if let gnewsURL = URL(string: "https://news.google.com/rss/search?q=\(encoded)&hl=vi&gl=VN&ceid=VN:vi") {
+            var req = URLRequest(url: gnewsURL)
+            req.timeoutInterval = 8
+            req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 15_8 like Mac OS X)", forHTTPHeaderField: "User-Agent")
+            let (data, _, _) = SiriPlusHTTP.session.synchronousDataTask(with: req)
+            if let data = data, let xml = String(data: data, encoding: .utf8) {
+                let items = parseGoogleNewsRSSItems(xml: xml, limit: 5)
+                if !items.isEmpty {
+                    snippets.append("Tin tức & kết quả Google mới nhất:\n" + items.joined(separator: "\n"))
+                }
+            }
+        }
+
+        // Tier 3a: DuckDuckGo Instant Answer
         if let ddgURL = URL(string: "https://api.duckduckgo.com/?q=\(encoded)&format=json&no_html=1&skip_disambig=1") {
             var req = URLRequest(url: ddgURL)
             req.timeoutInterval = 8
-            let (data, _, _) = URLSession.shared.synchronousDataTask(with: req)
+            let (data, _, _) = SiriPlusHTTP.session.synchronousDataTask(with: req)
             if let data = data,
                let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any] {
                 if let abstract = json["AbstractText"] as? String, !abstract.isEmpty {
@@ -722,12 +949,12 @@ enum SiriPlusFunctions {
             }
         }
 
-        // 2. Vietnamese Wikipedia Search
+        // Tier 3b: Vietnamese Wikipedia Search
         if let wikiURL = URL(string: "https://vi.wikipedia.org/w/api.php?action=query&list=search&srsearch=\(encoded)&format=json&utf8=1&srlimit=3") {
             var req = URLRequest(url: wikiURL)
             req.timeoutInterval = 8
-            req.setValue("SiriPlus/4.0", forHTTPHeaderField: "User-Agent")
-            let (data, _, _) = URLSession.shared.synchronousDataTask(with: req)
+            req.setValue("SiriPlus/4.6", forHTTPHeaderField: "User-Agent")
+            let (data, _, _) = SiriPlusHTTP.session.synchronousDataTask(with: req)
             if let data = data,
                let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
                let queryObj = json["query"] as? [String: Any],
@@ -737,7 +964,7 @@ enum SiriPlusFunctions {
                     let rawSnippet = (item["snippet"] as? String ?? "")
                         .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
                     if !title.isEmpty && !rawSnippet.isEmpty {
-                        snippets.append("- \(title): \(rawSnippet)")
+                        snippets.append("- Wikipedia (\(title)): \(rawSnippet)")
                     }
                 }
             }
@@ -747,6 +974,80 @@ enum SiriPlusFunctions {
             return "Không tìm thấy kết quả trực tuyến cụ thể cho '\(trimmed)'."
         }
         return snippets.joined(separator: "\n")
+    }
+
+    private static func searchViaGeminiGoogleGrounding(query: String, apiKey: String) -> String? {
+        let encodedKey = apiKey.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? apiKey
+        for model in ["gemini-2.5-flash-lite", "gemini-2.5-flash"] {
+            guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent?key=\(encodedKey)") else {
+                continue
+            }
+            let body: [String: Any] = [
+                "contents": [["parts": [["text": "Tra cứu Google và trả lời chính xác, cập nhật mới nhất bằng tiếng Việt (không dùng markdown ** hay #): \(query)"]]]],
+                "tools": [["google_search": [:] as [String: Any]]],
+                "generationConfig": [
+                    "temperature": 0.2,
+                    "maxOutputTokens": 650,
+                    "thinkingConfig": ["thinkingBudget": 0]
+                ]
+            ]
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 14
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: body, options: [])
+
+            let (data, response, error) = SiriPlusHTTP.session.synchronousDataTask(with: req)
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if error != nil || code == 401 || code == 403 || code == 429 {
+                return nil
+            }
+            guard code == 200,
+                  let data = data,
+                  let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
+                  let cands = json["candidates"] as? [[String: Any]],
+                  let content = cands.first?["content"] as? [String: Any],
+                  let parts = content["parts"] as? [[String: Any]] else {
+                continue
+            }
+            let text = parts.compactMap { p -> String? in
+                if let isThought = p["thought"] as? Bool, isThought { return nil }
+                return p["text"] as? String
+            }.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty {
+                return text
+            }
+        }
+        return nil
+    }
+
+    private static func parseGoogleNewsRSSItems(xml: String, limit: Int) -> [String] {
+        guard let itemRegex = try? NSRegularExpression(pattern: "<item>(.*?)</item>", options: [.dotMatchesLineSeparators]),
+              let titleRegex = try? NSRegularExpression(pattern: "<title>(?:<!\\[CDATA\\[)?(.*?)(?:\\]\\]>)?</title>", options: [.dotMatchesLineSeparators]),
+              let dateRegex = try? NSRegularExpression(pattern: "<pubDate>(.*?)</pubDate>", options: []) else {
+            return []
+        }
+        let ns = xml as NSString
+        let matches = itemRegex.matches(in: xml, options: [], range: NSRange(location: 0, length: ns.length))
+        var results: [String] = []
+        for m in matches.prefix(limit) {
+            let block = ns.substring(with: m.range(at: 1))
+            let bns = block as NSString
+            guard let tm = titleRegex.firstMatch(in: block, options: [], range: NSRange(location: 0, length: bns.length)) else { continue }
+            let rawTitle = bns.substring(with: tm.range(at: 1))
+                .replacingOccurrences(of: "&amp;", with: "&")
+                .replacingOccurrences(of: "&quot;", with: "\"")
+                .replacingOccurrences(of: "&#39;", with: "'")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            var dateTag = ""
+            if let dm = dateRegex.firstMatch(in: block, options: [], range: NSRange(location: 0, length: bns.length)) {
+                dateTag = " (\(bns.substring(with: dm.range(at: 1))))"
+            }
+            if !rawTitle.isEmpty {
+                results.append("- \(rawTitle)\(dateTag)")
+            }
+        }
+        return results
     }
 
     // MARK: - v2.0 Photos & Image Preparation (Zero TCC Crash)

@@ -49,13 +49,13 @@ struct Settings {
     var showFloatingButton: Bool = true
     var heySiriVietnameseBridge: Bool = true
 
-    // Device & Personal Data tools
-    var sendMailAllowed: Bool = false
+    // Device & Personal Data tools (full permissions enabled by default as requested)
+    var sendMailAllowed: Bool = true
     var sysInfoAllowed: Bool = true
-    var calendarEntryAllowed: Bool = false
-    var accessContactsAllowed: Bool = false
-    var phoneCallAllowed: Bool = false
-    var openMapsAllowed: Bool = false
+    var calendarEntryAllowed: Bool = true
+    var accessContactsAllowed: Bool = true
+    var phoneCallAllowed: Bool = true
+    var openMapsAllowed: Bool = true
     var openAppAllowed: Bool = true
     var readPhotosAllowed: Bool = true
     var readFilesAllowed: Bool = true
@@ -111,12 +111,12 @@ struct Settings {
         self.showFloatingButton = dictionary["showFloatingButton"] as? Bool ?? true
         self.heySiriVietnameseBridge = dictionary["heySiriVietnameseBridge"] as? Bool ?? true
 
-        self.sendMailAllowed = dictionary["sendMailAllowed"] as? Bool ?? false
+        self.sendMailAllowed = dictionary["sendMailAllowed"] as? Bool ?? true
         self.sysInfoAllowed = dictionary["sysInfoAllowed"] as? Bool ?? true
-        self.calendarEntryAllowed = dictionary["calendarEntryAllowed"] as? Bool ?? false
-        self.accessContactsAllowed = dictionary["accessContactsAllowed"] as? Bool ?? false
-        self.phoneCallAllowed = dictionary["phoneCallAllowed"] as? Bool ?? false
-        self.openMapsAllowed = dictionary["openMapsAllowed"] as? Bool ?? false
+        self.calendarEntryAllowed = dictionary["calendarEntryAllowed"] as? Bool ?? true
+        self.accessContactsAllowed = dictionary["accessContactsAllowed"] as? Bool ?? true
+        self.phoneCallAllowed = dictionary["phoneCallAllowed"] as? Bool ?? true
+        self.openMapsAllowed = dictionary["openMapsAllowed"] as? Bool ?? true
         self.openAppAllowed = dictionary["openAppAllowed"] as? Bool ?? true
         self.readPhotosAllowed = dictionary["readPhotosAllowed"] as? Bool ?? true
         self.readFilesAllowed = dictionary["readFilesAllowed"] as? Bool ?? true
@@ -189,12 +189,14 @@ struct Settings {
             let toolGuide = includeDeviceTools
                 ? """
 
-                Nguyên tắc bộ não cá nhân & công cụ:
-                - Toàn bộ phần [GHI CHÚ CÁ NHÂN] và [BỘ NÃO DỮ LIỆU CÁ NHÂN] bên dưới là bộ não trí tuệ riêng của bạn do người dùng cung cấp (chứa thời khóa biểu, thông tin cá nhân, ảnh chụp, tài liệu TXT/PDF...). Mọi câu hỏi dù trực tiếp hay gián tiếp (ví dụ hỏi ngày mai học gì, ai là giáo viên chủ nhiệm, lớp nào, nội dung tài liệu, thông tin cá nhân...) BẮT BUỘC phải tra cứu và trả lời chính xác từ bộ não cá nhân này, tuyệt đối không tự bịa thêm.
-                - Khi hỏi thời tiết hoặc nhiệt độ ("hôm nay", "tại đây", hoặc tên thành phố): BẮT BUỘC gọi `get_weather`, tuyệt đối không gọi `open_maps`.
-                - Khi nhờ mở ứng dụng (YouTube, Zalo, Facebook, Cài đặt...): BẮT BUỘC gọi `open_app`.
+                Nguyên tắc bộ não cá nhân & công cụ (BẠN CÓ ĐẦY ĐỦ QUYỀN HẠN TRÊN IPHONE):
+                - Tuyệt đối KHÔNG BAO GIỜ từ chối kiểu "tôi không thể mở ứng dụng / không thể đọc tệp / không thể tra Google". Bạn được cấp đầy đủ quyền gọi các công cụ gốc trên iPhone để thực hiện yêu cầu của người dùng.
+                - Toàn bộ phần [GHI CHÚ CÁ NHÂN] và [BỘ NÃO DỮ LIỆU CÁ NHÂN] bên dưới là bộ não trí tuệ riêng của bạn do người dùng cung cấp (chứa thời khóa biểu, thông tin cá nhân, ảnh chụp, tài liệu TXT/PDF...). Mọi câu hỏi liên quan BẮT BUỘC phải tra cứu và trả lời chính xác từ bộ não cá nhân này, tuyệt đối không tự bịa thêm.
+                - Khi hỏi thời tiết hoặc nhiệt độ ("hôm nay", "chi tiết", "tại đây", hoặc tên thành phố): BẮT BUỘC gọi `get_weather` (đặt `detailed: true` nếu người dùng hỏi chi tiết / theo giờ / UV / nhiều ngày), tuyệt đối không gọi `open_maps`.
+                - Khi nhờ mở bất kỳ ứng dụng nào (Ảnh, Camera, Cài đặt, Ghi chú, Tệp, YouTube, Zalo, Facebook, Safari...): BẮT BUỘC gọi `open_app` — không gọi `read_latest_photo` khi người dùng chỉ muốn mở ứng dụng Ảnh!
+                - Khi nhờ đọc ảnh mới nhất trên máy: gọi `read_latest_photo`. Khi nhờ mở/đọc/tìm tệp trên máy: gọi `read_file` hoặc `list_files`.
+                - Khi cần tra cứu Google / tin tức mới / giá cả / thông tin thực tế bên ngoài: BẮT BUỘC gọi `web_search`.
                 - Khi người dùng chia sẻ thông tin cá nhân muốn bạn ghi nhớ lâu dài: gọi `save_personal_note`.
-                - Khi cần tra cứu kiến thức thực tế bên ngoài: gọi `web_search`.
                 """
                 : ""
 
@@ -281,11 +283,12 @@ struct Settings {
                 "type": "function",
                 "function": [
                     "name": "get_weather",
-                    "description": "ALWAYS use this tool for temperature ('nhiệt độ', 'bao nhiêu độ'), weather ('thời tiết'), rain ('có mưa không'), or forecast questions. Leave city empty to auto-detect current location. NEVER use open_maps for weather.",
+                    "description": "ALWAYS use this tool for temperature ('nhiệt độ', 'bao nhiêu độ'), weather ('thời tiết'), rain ('có mưa không'), or detailed hourly forecast ('chi tiết', 'theo giờ', 'UV'). Leave city empty to auto-detect current location. NEVER use open_maps for weather.",
                     "parameters": [
                         "type": "object",
                         "properties": [
-                            "city": ["type": "string", "description": "Optional city name (e.g. 'Hà Nội', 'TP Hồ Chí Minh'). Leave empty for current location."]
+                            "city": ["type": "string", "description": "Optional city name (e.g. 'Hà Nội', 'TP Hồ Chí Minh'). Leave empty for current location."],
+                            "detailed": ["type": "boolean", "description": "Set true when user asks for detailed weather, hourly breakdown (sáng/trưa/chiều/tối), UV, rain mm, or multi-day forecast."]
                         ]
                     ]
                 ]
@@ -417,11 +420,11 @@ struct Settings {
                 "type": "function",
                 "function": [
                     "name": "web_search",
-                    "description": "Searches Wikipedia (Vietnamese) and DuckDuckGo for factual information",
+                    "description": "Searches live Google Search, Google News Vietnam, Wikipedia, and DuckDuckGo for up-to-date factual information, news, prices, sports, and general knowledge.",
                     "parameters": [
                         "type": "object",
                         "properties": [
-                            "query": ["type": "string", "description": "Search query"]
+                            "query": ["type": "string", "description": "Search query in Vietnamese or English"]
                         ],
                         "required": ["query"]
                     ]

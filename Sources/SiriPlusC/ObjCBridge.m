@@ -42,17 +42,28 @@ extern CFTypeRef _Nullable MGCopyAnswer(CFStringRef property) __attribute__((wea
     }
 
     SEL bundleIDSel = NSSelectorFromString(@"applicationIdentifier");
+    SEL altBundleIDSel = NSSelectorFromString(@"bundleIdentifier");
     SEL nameSel = NSSelectorFromString(@"localizedName");
+    SEL shortNameSel = NSSelectorFromString(@"localizedShortName");
     SEL itemNameSel = NSSelectorFromString(@"itemName");
     SEL typeSel = NSSelectorFromString(@"applicationType");
 
     NSMutableArray<NSDictionary<NSString *, NSString *> *> *result = [NSMutableArray array];
     for (id proxy in proxies) {
-        if (![proxy respondsToSelector:bundleIDSel]) {
-            continue;
+        NSString *bundleID = nil;
+        if ([proxy respondsToSelector:bundleIDSel]) {
+            id raw = ((id (*)(id, SEL))objc_msgSend)(proxy, bundleIDSel);
+            if ([raw isKindOfClass:[NSString class]] && ((NSString *)raw).length > 0) {
+                bundleID = raw;
+            }
         }
-        NSString *bundleID = ((id (*)(id, SEL))objc_msgSend)(proxy, bundleIDSel);
-        if (![bundleID isKindOfClass:[NSString class]] || bundleID.length == 0) {
+        if ((!bundleID || bundleID.length == 0) && [proxy respondsToSelector:altBundleIDSel]) {
+            id raw = ((id (*)(id, SEL))objc_msgSend)(proxy, altBundleIDSel);
+            if ([raw isKindOfClass:[NSString class]] && ((NSString *)raw).length > 0) {
+                bundleID = raw;
+            }
+        }
+        if (!bundleID || bundleID.length == 0) {
             continue;
         }
         NSString *appType = @"";
@@ -70,6 +81,12 @@ extern CFTypeRef _Nullable MGCopyAnswer(CFStringRef property) __attribute__((wea
             id rawName = ((id (*)(id, SEL))objc_msgSend)(proxy, nameSel);
             if ([rawName isKindOfClass:[NSString class]] && ((NSString *)rawName).length > 0) {
                 displayName = rawName;
+            }
+        }
+        if ((!displayName || displayName.length == 0) && [proxy respondsToSelector:shortNameSel]) {
+            id rawShort = ((id (*)(id, SEL))objc_msgSend)(proxy, shortNameSel);
+            if ([rawShort isKindOfClass:[NSString class]] && ((NSString *)rawShort).length > 0) {
+                displayName = rawShort;
             }
         }
         if ((!displayName || displayName.length == 0) && [proxy respondsToSelector:itemNameSel]) {
@@ -94,7 +111,35 @@ extern CFTypeRef _Nullable MGCopyAnswer(CFStringRef property) __attribute__((wea
         return NO;
     }
 
-    // 1. Prefer SpringBoard's native launchApplicationWithIdentifier:suspended: (accurate return value on iOS 14-16)
+    // 1. Primary iOS 14-16 launcher: FBSSystemService with unlock options (reliably opens Apple system apps like Photos, Settings, Camera & 3rd-party apps)
+    Class fbsClass = NSClassFromString(@"FBSSystemService");
+    SEL sharedSel = NSSelectorFromString(@"sharedService");
+    SEL fbsOpenSel = NSSelectorFromString(@"openApplication:options:withResult:");
+    if (fbsClass && [fbsClass respondsToSelector:sharedSel]) {
+        id service = ((id (*)(id, SEL))objc_msgSend)(fbsClass, sharedSel);
+        if (service && [service respondsToSelector:fbsOpenSel]) {
+            NSDictionary *opts = @{
+                @"__UnlockDevice": @YES,
+                @"__PromptUnlockDevice": @YES
+            };
+            void (^resultBlock)(NSError *) = ^(NSError *err) {
+                if (err) {
+                    NSLog(@"[SiriPlus] FBSSystemService launch error for %@: %@ — trying fallback", bundleID, err);
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        UIApplication *fallbackApp = [UIApplication sharedApplication];
+                        SEL fallbackSel = NSSelectorFromString(@"launchApplicationWithIdentifier:suspended:");
+                        if (fallbackApp && [fallbackApp respondsToSelector:fallbackSel]) {
+                            ((BOOL (*)(id, SEL, NSString *, BOOL))objc_msgSend)(fallbackApp, fallbackSel, bundleID, NO);
+                        }
+                    });
+                }
+            };
+            ((void (*)(id, SEL, NSString *, NSDictionary *, id))objc_msgSend)(service, fbsOpenSel, bundleID, opts, resultBlock);
+            return YES;
+        }
+    }
+
+    // 2. Fallback: SpringBoard's native launchApplicationWithIdentifier:suspended:
     UIApplication *app = [UIApplication sharedApplication];
     SEL sbLaunchSel = NSSelectorFromString(@"launchApplicationWithIdentifier:suspended:");
     if (app && [app respondsToSelector:sbLaunchSel]) {
@@ -104,20 +149,7 @@ extern CFTypeRef _Nullable MGCopyAnswer(CFStringRef property) __attribute__((wea
         }
     }
 
-    // 2. Fallback to FBSSystemService openApplication:options:withResult:
-    Class fbsClass = NSClassFromString(@"FBSSystemService");
-    SEL sharedSel = NSSelectorFromString(@"sharedService");
-    SEL fbsOpenSel = NSSelectorFromString(@"openApplication:options:withResult:");
-    if (fbsClass && [fbsClass respondsToSelector:sharedSel]) {
-        id service = ((id (*)(id, SEL))objc_msgSend)(fbsClass, sharedSel);
-        if (service && [service respondsToSelector:fbsOpenSel]) {
-            void (^emptyResult)(NSError *) = ^(NSError *err) {};
-            ((void (*)(id, SEL, NSString *, NSDictionary *, id))objc_msgSend)(service, fbsOpenSel, bundleID, nil, emptyResult);
-            return YES;
-        }
-    }
-
-    // 3. Final fallback to LSApplicationWorkspace
+    // 3. Final fallback: LSApplicationWorkspace
     Class workspaceClass = NSClassFromString(@"LSApplicationWorkspace");
     SEL defaultSel = NSSelectorFromString(@"defaultWorkspace");
     SEL openSel = NSSelectorFromString(@"openApplicationWithBundleID:");
@@ -125,7 +157,6 @@ extern CFTypeRef _Nullable MGCopyAnswer(CFStringRef property) __attribute__((wea
         id workspace = ((id (*)(id, SEL))objc_msgSend)(workspaceClass, defaultSel);
         if (workspace && [workspace respondsToSelector:openSel]) {
             ((void (*)(id, SEL, NSString *))objc_msgSend)(workspace, openSel, bundleID);
-            // LSApplicationWorkspace dispatches asynchronously via FrontBoard and often returns NO even on success
             return YES;
         }
     }

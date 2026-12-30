@@ -149,12 +149,12 @@ enum SiriPlusEngine {
             if let direct = SiriPlusFunctions.detectDirectIntent(from: stripped, settings: settings) {
                 switch direct {
                 case .openApp(let bundleID, let displayName):
+                    SiriPlusOverlayManager.shared.dismissPanelIfOpen()
                     var opened = false
                     let launch = { opened = ObjCBridge.openApplication(withBundleID: bundleID) }
                     if Thread.isMainThread { launch() } else { DispatchQueue.main.sync(execute: launch) }
                     let reply: String
                     if opened {
-                        SiriPlusOverlayManager.shared.dismissPanelIfOpen()
                         reply = "Đã mở \(displayName) cho bạn."
                     } else {
                         reply = "Không thể mở \(displayName) (\(bundleID))."
@@ -197,11 +197,14 @@ enum SiriPlusEngine {
                     }
                     return reply
 
-                case .weather(let city):
-                    let weatherData = SiriPlusFunctions.getWeather(city: city)
+                case .weather(let city, let detailed):
+                    let weatherData = SiriPlusFunctions.getWeather(city: city, detailed: detailed)
+                    let styleGuide = detailed
+                        ? "Người dùng yêu cầu THÔNG TIN CHI TIẾT. Hãy trình bày ĐẦY ĐỦ, mạch lạc tất cả các chi tiết trong dữ liệu: hiện tại (nhiệt độ, cảm giác, độ ẩm, gió, mây/áp suất), nhiệt độ & khả năng mưa từng buổi (sáng, trưa, chiều, tối), chỉ số UV, lượng mưa, giờ bình minh/hoàng hôn và dự báo các ngày tới. KHÔNG tóm tắt rút gọn, không dùng ký tự markdown."
+                        : "Hãy trả lời ngắn gọn, tự nhiên, dễ nghe bằng tiếng Việt (1-2 câu, không dùng ký tự markdown, không gọi công cụ nào khác)."
                     let reply: String
                     if let followUp = try? requestTextCompletion(
-                        message: "Câu hỏi của người dùng: \(stripped)\n[Dữ liệu thời tiết thực tế]\n\(weatherData)\nHãy trả lời ngắn gọn, tự nhiên, dễ nghe bằng tiếng Việt (không gọi công cụ nào khác).",
+                        message: "Câu hỏi của người dùng: \(stripped)\n[Dữ liệu thời tiết thực tế]\n\(weatherData)\n\(styleGuide)",
                         role: "user",
                         allowFunctions: false,
                         overrideTemperature: 0.25
@@ -209,6 +212,47 @@ enum SiriPlusEngine {
                         reply = text
                     } else {
                         reply = weatherData
+                    }
+                    if settings.brainMemoryAllowed {
+                        PersonalDataStore.shared.appendHistory(role: "user", text: stripped)
+                        PersonalDataStore.shared.appendHistory(role: "assistant", text: reply)
+                    }
+                    return reply
+
+                case .webSearch(let searchQuery):
+                    let searchData = SiriPlusFunctions.webSearch(query: searchQuery)
+                    let reply: String
+                    if searchData.hasPrefix("[Kết quả tìm kiếm trực tiếp trên Google]\n") {
+                        reply = searchData
+                            .replacingOccurrences(of: "[Kết quả tìm kiếm trực tiếp trên Google]\n", with: "")
+                            .replacingOccurrences(of: "**", with: "")
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                    } else if let followUp = try? requestTextCompletion(
+                        message: "Câu hỏi của người dùng: \(stripped)\n[Kết quả tra cứu trực tuyến]\n\(searchData)\nHãy tổng hợp câu trả lời chính xác, dễ hiểu bằng tiếng Việt (không dùng markdown).",
+                        role: "user",
+                        allowFunctions: false,
+                        overrideTemperature: 0.25
+                    ), let text = followUp.text, !text.isEmpty {
+                        reply = text
+                    } else {
+                        reply = searchData
+                    }
+                    if settings.brainMemoryAllowed {
+                        PersonalDataStore.shared.appendHistory(role: "user", text: stripped)
+                        PersonalDataStore.shared.appendHistory(role: "assistant", text: reply)
+                    }
+                    return reply
+
+                case .readLatestPhoto(let question):
+                    guard let latest = SiriPlusFunctions.latestPhotoJPEGData() else {
+                        return "Không tìm thấy ảnh nào trong thư viện ảnh của máy."
+                    }
+                    let reply: String
+                    do {
+                        let vision = try requestVisionCompletion(prompt: "Ảnh mới nhất (\(latest.filename)). \(question)", imageData: latest.data)
+                        reply = vision.text ?? "Đã đọc ảnh nhưng không có văn bản trả về."
+                    } catch {
+                        reply = "Lỗi đọc ảnh: \(error.localizedDescription)"
                     }
                     if settings.brainMemoryAllowed {
                         PersonalDataStore.shared.appendHistory(role: "user", text: stripped)
@@ -363,9 +407,13 @@ enum SiriPlusEngine {
         switch functionName {
         case "get_weather":
             let city = args["city"] as? String
-            let weatherData = SiriPlusFunctions.getWeather(city: city)
+            let detailed = (args["detailed"] as? Bool) ?? false
+            let weatherData = SiriPlusFunctions.getWeather(city: city, detailed: detailed)
+            let instr = detailed
+                ? "Hãy trình bày ĐẦY ĐỦ, chi tiết từng khung giờ (sáng/trưa/chiều/tối), UV, độ ẩm, gió và dự báo các ngày tới bằng tiếng Việt tự nhiên (không dùng markdown)."
+                : "Hãy báo cáo lại ngắn gọn, tự nhiên bằng tiếng Việt."
             do {
-                let followUp = try requestTextCompletion(message: "[Dữ liệu thời tiết thực tế]\n\(weatherData)\nHãy báo cáo lại ngắn gọn, tự nhiên bằng tiếng Việt.", role: "user", allowFunctions: false, overrideTemperature: 0.25)
+                let followUp = try requestTextCompletion(message: "[Dữ liệu thời tiết thực tế]\n\(weatherData)\n\(instr)", role: "user", allowFunctions: false, overrideTemperature: 0.25)
                 return followUp.text ?? weatherData
             } catch {
                 return weatherData
@@ -376,6 +424,12 @@ enum SiriPlusEngine {
                 return "Chưa xác định nội dung cần tìm kiếm."
             }
             let searchData = SiriPlusFunctions.webSearch(query: query)
+            if searchData.hasPrefix("[Kết quả tìm kiếm trực tiếp trên Google]\n") {
+                return searchData
+                    .replacingOccurrences(of: "[Kết quả tìm kiếm trực tiếp trên Google]\n", with: "")
+                    .replacingOccurrences(of: "**", with: "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
             do {
                 let followUp = try requestTextCompletion(message: "[Kết quả tra cứu]\n\(searchData)\nHãy tổng hợp câu trả lời ngắn gọn, chính xác bằng tiếng Việt.", role: "user", allowFunctions: false, overrideTemperature: 0.25)
                 return followUp.text ?? searchData
