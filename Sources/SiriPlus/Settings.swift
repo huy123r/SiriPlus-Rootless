@@ -13,7 +13,7 @@ struct Settings {
     var tweakEnabled: Bool = true
     var apiKey: String = ""
     var customInstructions: String = ""
-    var contextLength: Int = 2048
+    var contextLength: Int = 4096
     var temperature: Double = 0.7
     var selectedBackend: String = "Advanced"
     var selectedAI: String = "Gemini"
@@ -26,16 +26,20 @@ struct Settings {
     var customBaseURL: String = ""
     var customModel: String = ""
 
-    // Vietnamese voice, speed & floating assistant panel (v2.0)
+    // J.A.R.V.I.S. v3.0 persona, male Vietnamese voice & Arc Reactor HUD
     var vietnameseMode: Bool = true
     var vietnameseVoice: Bool = true
-    var ttsEngine: String = "Google" // "Google" (natural online + iOS fallback) or "iOS" (offline Linh)
-    var speechRate: Double = 1.05     // 0.8 ... 1.5
+    var jarvisPersona: Bool = true
+    var ttsEngine: String = "JarvisDSP"      // "JarvisGemini", "JarvisDSP" (default), "Google", "iOS"
+    var geminiTTSVoice: String = "Charon"    // "Charon", "Orus", "Fenrir"
+    var geminiTTSModel: String = "gemini-2.5-flash-preview-tts"
+    var jarvisPitchCents: Double = -340.0    // -500 ... 0 cents for male timbre on DSP mode
+    var speechRate: Double = 1.02            // 0.8 ... 1.5
     var showFloatingButton: Bool = true
 
-    // Device tool permissions (original + v2.0 tools)
+    // Device & Jarvis Brain tools
     var sendMailAllowed: Bool = false
-    var sysInfoAllowed: Bool = false
+    var sysInfoAllowed: Bool = true
     var calendarEntryAllowed: Bool = false
     var accessContactsAllowed: Bool = false
     var phoneCallAllowed: Bool = false
@@ -43,6 +47,9 @@ struct Settings {
     var openAppAllowed: Bool = true
     var readPhotosAllowed: Bool = true
     var readFilesAllowed: Bool = true
+    var weatherAllowed: Bool = true
+    var webSearchAllowed: Bool = true
+    var brainMemoryAllowed: Bool = true
 
     init() {}
 
@@ -55,7 +62,7 @@ struct Settings {
         } else if let ctxInt = dictionary["contextLength"] as? Int {
             self.contextLength = ctxInt
         } else {
-            self.contextLength = 2048
+            self.contextLength = 4096
         }
         self.temperature = dictionary["temperature"] as? Double ?? 0.7
         self.selectedBackend = dictionary["selectedBackend"] as? String ?? "Advanced"
@@ -69,12 +76,16 @@ struct Settings {
 
         self.vietnameseMode = dictionary["vietnameseMode"] as? Bool ?? true
         self.vietnameseVoice = dictionary["vietnameseVoice"] as? Bool ?? true
-        self.ttsEngine = Settings.nonEmpty(dictionary["ttsEngine"] as? String, fallback: "Google")
-        self.speechRate = min(1.5, max(0.8, dictionary["speechRate"] as? Double ?? 1.05))
+        self.jarvisPersona = dictionary["jarvisPersona"] as? Bool ?? true
+        self.ttsEngine = Settings.nonEmpty(dictionary["ttsEngine"] as? String, fallback: "JarvisDSP")
+        self.geminiTTSVoice = Settings.nonEmpty(dictionary["geminiTTSVoice"] as? String, fallback: "Charon")
+        self.geminiTTSModel = Settings.nonEmpty(dictionary["geminiTTSModel"] as? String, fallback: "gemini-2.5-flash-preview-tts")
+        self.jarvisPitchCents = min(0.0, max(-500.0, dictionary["jarvisPitchCents"] as? Double ?? -340.0))
+        self.speechRate = min(1.5, max(0.8, dictionary["speechRate"] as? Double ?? 1.02))
         self.showFloatingButton = dictionary["showFloatingButton"] as? Bool ?? true
 
         self.sendMailAllowed = dictionary["sendMailAllowed"] as? Bool ?? false
-        self.sysInfoAllowed = dictionary["sysInfoAllowed"] as? Bool ?? false
+        self.sysInfoAllowed = dictionary["sysInfoAllowed"] as? Bool ?? true
         self.calendarEntryAllowed = dictionary["calendarEntryAllowed"] as? Bool ?? false
         self.accessContactsAllowed = dictionary["accessContactsAllowed"] as? Bool ?? false
         self.phoneCallAllowed = dictionary["phoneCallAllowed"] as? Bool ?? false
@@ -82,6 +93,9 @@ struct Settings {
         self.openAppAllowed = dictionary["openAppAllowed"] as? Bool ?? true
         self.readPhotosAllowed = dictionary["readPhotosAllowed"] as? Bool ?? true
         self.readFilesAllowed = dictionary["readFilesAllowed"] as? Bool ?? true
+        self.weatherAllowed = dictionary["weatherAllowed"] as? Bool ?? true
+        self.webSearchAllowed = dictionary["webSearchAllowed"] as? Bool ?? true
+        self.brainMemoryAllowed = dictionary["brainMemoryAllowed"] as? Bool ?? true
     }
 
     private static func nonEmpty(_ value: String?, fallback: String) -> String {
@@ -91,21 +105,57 @@ struct Settings {
         return trimmed
     }
 
+    private static func vietnameseWeekday(for date: Date) -> String {
+        let weekday = Calendar.current.component(.weekday, from: date)
+        switch weekday {
+        case 1: return "Chủ Nhật"
+        case 2: return "Thứ Hai"
+        case 3: return "Thứ Ba"
+        case 4: return "Thứ Tư"
+        case 5: return "Thứ Năm"
+        case 6: return "Thứ Sáu"
+        case 7: return "Thứ Bảy"
+        default: return ""
+        }
+    }
+
     func systemPrompt(includeDeviceTools: Bool = true) -> String {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "MM/dd/yy HH:mm"
-        let dateString = formatter.string(from: Date())
+        let now = Date()
+        let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: now) ?? now
+        let fmt = DateFormatter()
+        fmt.dateFormat = "dd/MM/yyyy HH:mm"
+        let todayStr = "\(Settings.vietnameseWeekday(for: now)), \(fmt.string(from: now))"
+        fmt.dateFormat = "dd/MM/yyyy"
+        let tomorrowStr = "\(Settings.vietnameseWeekday(for: tomorrow)), \(fmt.string(from: tomorrow))"
+
         let extra = customInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
-        let suffix = extra.isEmpty ? "" : " \(extra)"
+        let suffix = extra.isEmpty ? "" : "\nChỉ dẫn bổ sung của ngài: \(extra)"
+        let brainContext = brainMemoryAllowed ? JarvisBrain.shared.buildPromptContext() : ""
+        let brainBlock = brainContext.isEmpty ? "" : "\n\n\(brainContext)"
 
         if vietnameseMode {
-            let toolNote = includeDeviceTools
-                ? "Bạn có thể tương tác trực tiếp với thiết bị iPhone (mở ứng dụng, đọc ảnh mới nhất, đọc tệp/PDF, danh bạ, lịch, gọi điện, bản đồ, thông tin máy). Khi người dùng yêu cầu mở app, đọc ảnh hoặc đọc tệp, hãy gọi công cụ tương ứng. "
+            let identity = jarvisPersona
+                ? "Bạn là J.A.R.V.I.S. — trợ lý AI cá nhân thông minh, điềm tĩnh và lịch lãm theo phong cách J.A.R.V.I.S. của Tony Stark. Gọi người dùng là 'ngài' (hoặc 'thưa ngài') và xưng 'tôi'. Luôn trả lời ngắn gọn, sắc bén, tự nhiên bằng tiếng Việt để đọc thành tiếng thật mượt (tuyệt đối không dùng ký tự markdown như **, *, #, `)."
+                : "Bạn là trợ lý AI SiriPlus. Luôn trả lời ngắn gọn, tự nhiên, rõ ràng bằng tiếng Việt. Không dùng ký tự markdown như **, *, #, `."
+
+            let toolGuide = includeDeviceTools
+                ? """
+                
+                Hướng dẫn dùng công cụ:
+                - Hỏi thời tiết / nhiệt độ ("tại đây", "ở nơi này", hoặc tên thành phố): BẮT BUỘC gọi công cụ `get_weather`.
+                - Nhờ mở ứng dụng (YouTube, Zalo, Facebook, Cài đặt...): BẮT BUỘC gọi `open_app`.
+                - Hỏi về thời khóa biểu, tài liệu, ảnh hoặc thông tin đã lưu trong Trí não: kiểm tra mục [DỮ LIỆU TRÍ NÃO JARVIS ĐÃ LƯU] bên dưới hoặc gọi `read_brain_item` / `list_brain_items`.
+                - Khi người dùng chia sẻ thông tin cá nhân quan trọng về bản thân (tên, lớp, sở thích, thói quen, lịch trình): tự động gọi `remember_fact` để ghi nhớ lâu dài.
+                - Khi cần thông tin thời sự/kiến thức thực tế: gọi `web_search`.
+                """
                 : ""
-            return "Bạn là trợ lý AI SiriPlus. Luôn trả lời ngắn gọn, tự nhiên, rõ ràng, đúng trọng tâm bằng tiếng Việt (chỉ dùng ngôn ngữ khác nếu người dùng yêu cầu). Không dùng ký tự markdown như **, *, #, `. \(toolNote)Thời gian hiện tại (MM/dd/yy HH:mm): \(dateString).\(suffix)"
+
+            return "\(identity)\nThời gian hiện tại: \(todayStr). Ngày mai là: \(tomorrowStr).\(toolGuide)\(suffix)\(brainBlock)"
         } else {
-            let toolNote = includeDeviceTools ? "You can directly interact with the users device. " : ""
-            return "You provide concise, brief, clear but short answers. \(toolNote)Time (MM/dd/yy HH:mm): \(dateString).\(suffix)"
+            let identity = jarvisPersona
+                ? "You are J.A.R.V.I.S., a calm, refined, intelligent personal AI assistant in the style of Tony Stark's J.A.R.V.I.S. Address the user as 'Sir'. Keep answers concise, clear, and free of markdown formatting."
+                : "You provide concise, brief, clear answers without markdown."
+            return "\(identity) Current time: \(todayStr). Tomorrow: \(tomorrowStr).\(suffix)\(brainBlock)"
         }
     }
 
@@ -138,26 +188,25 @@ struct Settings {
                 providerLabel: "OpenRouter",
                 extraHeaders: [
                     "HTTP-Referer": "https://github.com/siriplus",
-                    "X-Title": "SiriPlus"
+                    "X-Title": "SiriPlus Jarvis"
                 ],
                 requiresAPIKey: true
             )
         case "Custom":
             guard !customBaseURL.isEmpty else {
-                throw LLMAPIError(file: "SiriPlus/Settings.swift", description: "Custom Base URL is empty. Set it in SiriPlus Preferences.")
+                throw LLMAPIError(file: "SiriPlus/Settings.swift", description: "Custom Base URL đang trống.")
             }
             guard !customModel.isEmpty else {
-                throw LLMAPIError(file: "SiriPlus/Settings.swift", description: "Custom Model ID is empty. Set it in SiriPlus Preferences.")
+                throw LLMAPIError(file: "SiriPlus/Settings.swift", description: "Custom Model ID đang trống.")
             }
-            let normalizedEndpoint = Settings.normalizeChatCompletionsEndpoint(customBaseURL)
             return OpenAICompatibleConfig(
-                endpoint: normalizedEndpoint,
+                endpoint: Settings.normalizeChatCompletionsEndpoint(customBaseURL),
                 model: customModel,
                 providerLabel: "Custom",
                 extraHeaders: [:],
                 requiresAPIKey: false
             )
-        default: // "ChatGPT"
+        default:
             return OpenAICompatibleConfig(
                 endpoint: "https://api.openai.com/v1/chat/completions",
                 model: gptModel,
@@ -182,6 +231,173 @@ struct Settings {
     func getFunctions() -> [[String: Any]] {
         var functions: [[String: Any]] = []
 
+        if weatherAllowed {
+            functions.append([
+                "type": "function",
+                "function": [
+                    "name": "get_weather",
+                    "description": "Gets real-time current temperature, humidity, wind, weather condition, and tomorrow's forecast. Leave city empty to automatically detect the user's current location.",
+                    "parameters": [
+                        "type": "object",
+                        "properties": [
+                            "city": ["type": "string", "description": "Optional city name (e.g. 'Hà Nội', 'TP Hồ Chí Minh'). Leave empty for current location."]
+                        ]
+                    ]
+                ]
+            ])
+        }
+
+        if openAppAllowed {
+            functions.append([
+                "type": "function",
+                "function": [
+                    "name": "open_app",
+                    "description": "Opens an installed application on the iPhone by name (e.g. YouTube, Zalo, Facebook, Safari, Settings, Notes, Photos, Camera, TikTok)",
+                    "parameters": [
+                        "type": "object",
+                        "properties": [
+                            "app_name": ["type": "string", "description": "Name or bundle ID of the app to open"]
+                        ],
+                        "required": ["app_name"]
+                    ]
+                ]
+            ])
+        }
+
+        if brainMemoryAllowed {
+            functions.append([
+                "type": "function",
+                "function": [
+                    "name": "remember_fact",
+                    "description": "Permanently remembers an important personal fact, preference, name, habit, or note about the user into Jarvis's long-term memory",
+                    "parameters": [
+                        "type": "object",
+                        "properties": [
+                            "fact": ["type": "string", "description": "Concise fact to remember in Vietnamese"]
+                        ],
+                        "required": ["fact"]
+                    ]
+                ]
+            ])
+            functions.append([
+                "type": "function",
+                "function": [
+                    "name": "forget_fact",
+                    "description": "Removes saved facts matching a keyword from Jarvis's long-term memory",
+                    "parameters": [
+                        "type": "object",
+                        "properties": [
+                            "keyword": ["type": "string", "description": "Keyword to forget"]
+                        ],
+                        "required": ["keyword"]
+                    ]
+                ]
+            ])
+            functions.append([
+                "type": "function",
+                "function": [
+                    "name": "list_brain_items",
+                    "description": "Lists all images (such as timetables/schedules) and PDF/TXT files permanently saved in Jarvis's Brain vault",
+                    "parameters": [
+                        "type": "object",
+                        "properties": [:] as [String: Any]
+                    ]
+                ]
+            ])
+            functions.append([
+                "type": "function",
+                "function": [
+                    "name": "read_brain_item",
+                    "description": "Reads the full stored content of a saved image (e.g. timetable/thời khóa biểu) or document (PDF/TXT) from Jarvis's Brain vault",
+                    "parameters": [
+                        "type": "object",
+                        "properties": [
+                            "query": ["type": "string", "description": "Title or topic keyword of the saved brain item (e.g. 'thời khóa biểu', filename)"]
+                        ],
+                        "required": ["query"]
+                    ]
+                ]
+            ])
+        }
+
+        if readPhotosAllowed {
+            functions.append([
+                "type": "function",
+                "function": [
+                    "name": "read_latest_photo",
+                    "description": "Reads and analyzes the most recent photo or screenshot saved in the iPhone Photos library (OCR text, describe, translate, solve)",
+                    "parameters": [
+                        "type": "object",
+                        "properties": [
+                            "question": ["type": "string", "description": "What the user wants to know about the latest photo"]
+                        ],
+                        "required": ["question"]
+                    ]
+                ]
+            ])
+        }
+
+        if readFilesAllowed {
+            functions.append([
+                "type": "function",
+                "function": [
+                    "name": "list_files",
+                    "description": "Lists recent files in Documents, Downloads, or iCloud Drive on the iPhone",
+                    "parameters": [
+                        "type": "object",
+                        "properties": [
+                            "query": ["type": "string", "description": "Optional filename keyword filter"]
+                        ]
+                    ]
+                ]
+            ])
+            functions.append([
+                "type": "function",
+                "function": [
+                    "name": "read_file",
+                    "description": "Reads the text content of a file (PDF, TXT, MD, JSON, CSV, LOG, code) on the iPhone by filename or path",
+                    "parameters": [
+                        "type": "object",
+                        "properties": [
+                            "filename": ["type": "string", "description": "Filename or full path of the file to read"]
+                        ],
+                        "required": ["filename"]
+                    ]
+                ]
+            ])
+        }
+
+        if webSearchAllowed {
+            functions.append([
+                "type": "function",
+                "function": [
+                    "name": "web_search",
+                    "description": "Searches Wikipedia (Vietnamese) and DuckDuckGo for factual or up-to-date information",
+                    "parameters": [
+                        "type": "object",
+                        "properties": [
+                            "query": ["type": "string", "description": "Search query"]
+                        ],
+                        "required": ["query"]
+                    ]
+                ]
+            ])
+        }
+
+        if sysInfoAllowed {
+            functions.append([
+                "type": "function",
+                "function": [
+                    "name": "sys_info",
+                    "description": "Gathers device stats (battery level, battery state, iOS version, device model)",
+                    "parameters": [
+                        "type": "object",
+                        "properties": [:] as [String: Any]
+                    ]
+                ]
+            ])
+        }
+
         if sendMailAllowed {
             functions.append([
                 "type": "function",
@@ -196,20 +412,6 @@ struct Settings {
                             "content": ["type": "string", "description": "html formatted content"]
                         ],
                         "required": ["mail", "subject", "content"]
-                    ]
-                ]
-            ])
-        }
-
-        if sysInfoAllowed {
-            functions.append([
-                "type": "function",
-                "function": [
-                    "name": "sys_info",
-                    "description": "Gathers device stats (battery level, battery state, version, name, model)",
-                    "parameters": [
-                        "type": "object",
-                        "properties": [:] as [String: Any]
                     ]
                 ]
             ])
@@ -280,71 +482,6 @@ struct Settings {
                             "destination": ["type": "string", "description": "destination to navigate to"]
                         ],
                         "required": ["destination"]
-                    ]
-                ]
-            ])
-        }
-
-        if openAppAllowed {
-            functions.append([
-                "type": "function",
-                "function": [
-                    "name": "open_app",
-                    "description": "Opens an installed application on the iPhone by name (e.g. Zalo, YouTube, Facebook, Safari, Settings, Notes, Photos, Camera, TikTok)",
-                    "parameters": [
-                        "type": "object",
-                        "properties": [
-                            "app_name": ["type": "string", "description": "Name or bundle ID of the app to open"]
-                        ],
-                        "required": ["app_name"]
-                    ]
-                ]
-            ])
-        }
-
-        if readPhotosAllowed {
-            functions.append([
-                "type": "function",
-                "function": [
-                    "name": "read_latest_photo",
-                    "description": "Reads and analyzes the most recent photo or screenshot saved in the iPhone Photos library (OCR text, describe, translate, solve)",
-                    "parameters": [
-                        "type": "object",
-                        "properties": [
-                            "question": ["type": "string", "description": "What the user wants to know about the latest photo"]
-                        ],
-                        "required": ["question"]
-                    ]
-                ]
-            ])
-        }
-
-        if readFilesAllowed {
-            functions.append([
-                "type": "function",
-                "function": [
-                    "name": "list_files",
-                    "description": "Lists recent files in Documents, Downloads, or iCloud Drive on the iPhone",
-                    "parameters": [
-                        "type": "object",
-                        "properties": [
-                            "query": ["type": "string", "description": "Optional filename keyword filter"]
-                        ]
-                    ]
-                ]
-            ])
-
-            functions.append([
-                "type": "function",
-                "function": [
-                    "name": "read_file",
-                    "description": "Reads the text content of a file (PDF, TXT, MD, JSON, CSV, LOG, code) on the iPhone by filename or path",
-                    "parameters": [
-                        "type": "object",
-                        "properties": [
-                            "filename": ["type": "string", "description": "Filename or full path of the file to read"]
-                        ],
-                        "required": ["filename"]
                     ]
                 ]
             ])

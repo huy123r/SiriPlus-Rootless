@@ -1,9 +1,9 @@
 Package: vn.bvn.siriplus
-Name: SiriPlus (Rootless)
-Version: 2.0
+Name: SiriPlus J.A.R.V.I.S. (Rootless)
+Version: 3.0
 Architecture: iphoneos-arm64
-Description: Thay thế Siri bằng AI miễn phí + Trợ lý Tiếng Việt (Giọng Việt mượt, Mic Tiếng Việt, Đọc Ảnh/PDF/Tệp, Mở App)
- - Replace Siri with free-tier AI models + Vietnamese Voice Assistant (Natural Vietnamese TTS, Audio STT, Vision, Files, App Launcher)
+Description: Trợ lý AI J.A.R.V.I.S. Tiếng Việt phong cách Iron Man (Lò Phản Ứng Hồ Quang nháy theo giọng nói, giọng nam trầm, trí nhớ dài hạn, kho Ảnh/Thời khóa biểu/PDF, Thời tiết, Mở App)
+ - J.A.R.V.I.S. Vietnamese AI Assistant (Arc Reactor HUD, Male Vietnamese TTS, Long-term Memory Vault, Vision/PDF/Weather/App Launcher)
 Maintainer: Bvn Repo
 Author: Uckermark
 Section: Tweaks

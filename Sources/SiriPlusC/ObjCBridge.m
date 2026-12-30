@@ -1,4 +1,5 @@
 #import "SiriPlusC.h"
+#import <UIKit/UIKit.h>
 #import <rootless.h>
 #import <objc/message.h>
 
@@ -61,7 +62,6 @@ extern CFTypeRef _Nullable MGCopyAnswer(CFStringRef property) __attribute__((wea
                 appType = rawType;
             }
         }
-        // Skip hidden internal daemons that cannot be launched as user apps
         if ([appType isEqualToString:@"Hidden"] || [appType isEqualToString:@"Internal"]) {
             continue;
         }
@@ -93,20 +93,44 @@ extern CFTypeRef _Nullable MGCopyAnswer(CFStringRef property) __attribute__((wea
     if (!bundleID || bundleID.length == 0) {
         return NO;
     }
+
+    // 1. Prefer SpringBoard's native launchApplicationWithIdentifier:suspended: (accurate return value on iOS 14-16)
+    UIApplication *app = [UIApplication sharedApplication];
+    SEL sbLaunchSel = NSSelectorFromString(@"launchApplicationWithIdentifier:suspended:");
+    if (app && [app respondsToSelector:sbLaunchSel]) {
+        BOOL launched = ((BOOL (*)(id, SEL, NSString *, BOOL))objc_msgSend)(app, sbLaunchSel, bundleID, NO);
+        if (launched) {
+            return YES;
+        }
+    }
+
+    // 2. Fallback to FBSSystemService openApplication:options:withResult:
+    Class fbsClass = NSClassFromString(@"FBSSystemService");
+    SEL sharedSel = NSSelectorFromString(@"sharedService");
+    SEL fbsOpenSel = NSSelectorFromString(@"openApplication:options:withResult:");
+    if (fbsClass && [fbsClass respondsToSelector:sharedSel]) {
+        id service = ((id (*)(id, SEL))objc_msgSend)(fbsClass, sharedSel);
+        if (service && [service respondsToSelector:fbsOpenSel]) {
+            void (^emptyResult)(NSError *) = ^(NSError *err) {};
+            ((void (*)(id, SEL, NSString *, NSDictionary *, id))objc_msgSend)(service, fbsOpenSel, bundleID, nil, emptyResult);
+            return YES;
+        }
+    }
+
+    // 3. Final fallback to LSApplicationWorkspace
     Class workspaceClass = NSClassFromString(@"LSApplicationWorkspace");
-    if (!workspaceClass) {
-        return NO;
-    }
     SEL defaultSel = NSSelectorFromString(@"defaultWorkspace");
-    if (![workspaceClass respondsToSelector:defaultSel]) {
-        return NO;
-    }
-    id workspace = ((id (*)(id, SEL))objc_msgSend)(workspaceClass, defaultSel);
     SEL openSel = NSSelectorFromString(@"openApplicationWithBundleID:");
-    if (!workspace || ![workspace respondsToSelector:openSel]) {
-        return NO;
+    if (workspaceClass && [workspaceClass respondsToSelector:defaultSel]) {
+        id workspace = ((id (*)(id, SEL))objc_msgSend)(workspaceClass, defaultSel);
+        if (workspace && [workspace respondsToSelector:openSel]) {
+            ((void (*)(id, SEL, NSString *))objc_msgSend)(workspace, openSel, bundleID);
+            // LSApplicationWorkspace dispatches asynchronously via FrontBoard and often returns NO even on success
+            return YES;
+        }
     }
-    return ((BOOL (*)(id, SEL, NSString *))objc_msgSend)(workspace, openSel, bundleID);
+
+    return NO;
 }
 
 @end

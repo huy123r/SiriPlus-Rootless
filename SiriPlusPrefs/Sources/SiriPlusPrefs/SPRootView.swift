@@ -40,11 +40,11 @@ struct SPRootView: View {
                     }
                 }
 
-                // Vietnamese Assistant Overlay & Voice Settings (v2.0)
+                // J.A.R.V.I.S. Mark VI Arc Reactor & Voice Settings (v3.0)
                 SPToggleView(isOn: $preferences.showFloatingButton) {
                     HStack {
-                        Image(systemName: "sparkles")
-                        Text("Nút nổi Trợ Lý Tiếng Việt")
+                        Image(systemName: "scope")
+                        Text("Nút nổi Lò Phản Ứng J.A.R.V.I.S.")
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Image(systemName: preferences.showFloatingButton ? "checkmark.circle" : "xmark.circle")
                             .foregroundColor(preferences.showFloatingButton ? .green : .red)
@@ -57,7 +57,7 @@ struct SPRootView: View {
                     HStack {
                         Image(systemName: "mic.circle.fill")
                             .foregroundColor(.blue)
-                        Text("Mở Bảng Trợ Lý Tiếng Việt (Mic / Ảnh / Tệp)")
+                        Text("Mở Bảng HUD J.A.R.V.I.S. (Hội thoại & Trí não)")
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .modifier(SPElementStyle())
@@ -65,21 +65,54 @@ struct SPRootView: View {
 
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        Image(systemName: "globe")
-                        Text("Tiếng Việt & Giọng đọc")
+                        Image(systemName: "waveform")
+                        Text("J.A.R.V.I.S. & Giọng Tiếng Việt")
                             .fontWeight(.semibold)
                     }
 
+                    Toggle("Phong cách J.A.R.V.I.S. (xưng Tôi / Ngài)", isOn: $preferences.jarvisPersona)
                     Toggle("Trả lời bằng Tiếng Việt", isOn: $preferences.vietnameseMode)
                     Toggle("Bật giọng đọc Tiếng Việt", isOn: $preferences.vietnameseVoice)
 
                     if preferences.vietnameseVoice {
                         Divider()
-                        Picker("Bộ đọc giọng Việt", selection: $preferences.ttsEngine) {
-                            Text("Google TTS (Mượt, tự nhiên)").tag("Google")
-                            Text("iOS Offline (Linh)").tag("iOS")
+                        HStack {
+                            Text("Giọng đọc")
+                            Spacer()
+                            Picker(preferences.ttsEngine, selection: $preferences.ttsEngine) {
+                                Text("J.A.R.V.I.S. Nam trầm (Miễn phí, mọi key)").tag("JarvisDSP")
+                                Text("J.A.R.V.I.S. Gemini Studio (Dùng key Gemini)").tag("JarvisGemini")
+                                Text("Google Tiếng Việt tự nhiên (Nữ)").tag("Google")
+                                Text("iOS Offline (Linh)").tag("iOS")
+                            }
+                            .pickerStyle(MenuPickerStyle())
                         }
-                        .pickerStyle(SegmentedPickerStyle())
+
+                        if preferences.ttsEngine == "JarvisGemini" {
+                            HStack {
+                                Text("Giọng nam Gemini")
+                                Spacer()
+                                Picker(preferences.geminiTTSVoice, selection: $preferences.geminiTTSVoice) {
+                                    Text("Charon (Trầm, điềm tĩnh)").tag("Charon")
+                                    Text("Orus (Chững chạc, dứt khoát)").tag("Orus")
+                                    Text("Fenrir (Mạnh mẽ)").tag("Fenrir")
+                                }
+                                .pickerStyle(MenuPickerStyle())
+                            }
+                            TextField("gemini-2.5-flash-preview-tts", text: $preferences.geminiTTSModel)
+                                .textFieldStyle(RoundedBorderTextFieldStyle())
+                                .autocapitalization(.none)
+                                .disableAutocorrection(true)
+                        }
+
+                        if preferences.ttsEngine == "JarvisDSP" {
+                            HStack {
+                                Image(systemName: "tuningfork")
+                                Text(String(format: "Độ trầm giọng nam: %.0f cents", preferences.jarvisPitchCents))
+                                    .font(.subheadline)
+                            }
+                            Slider(value: $preferences.jarvisPitchCents, in: -500.0...0.0, step: 20.0)
+                        }
 
                         HStack {
                             Image(systemName: "gauge")

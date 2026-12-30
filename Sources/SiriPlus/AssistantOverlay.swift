@@ -15,11 +15,110 @@ private final class SiriPlusPassThroughWindow: UIWindow {
         if isPanelPresented {
             return hit
         }
-        // When panel is closed, only intercept touches on the floating orb
         if let orb = floatingOrb, hit === orb || hit.isDescendant(of: orb) {
             return hit
         }
         return nil
+    }
+}
+
+// MARK: - Precision Stark HUD Corner Reticle Overlay (Single Signature Detail)
+
+private final class HUDFrameOverlayView: UIView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isUserInteractionEnabled = false
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        backgroundColor = .clear
+        isUserInteractionEnabled = false
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard let ctx = UIGraphicsGetCurrentContext() else { return }
+        let accent = UIColor(red: 0.0, green: 0.898, blue: 1.0, alpha: 0.55)
+        ctx.setStrokeColor(accent.cgColor)
+        ctx.setLineWidth(1.5)
+        ctx.setLineCap(.square)
+
+        let inset: CGFloat = 1.0
+        let len: CGFloat = 14.0
+        let minX = rect.minX + inset
+        let maxX = rect.maxX - inset
+        let minY = rect.minY + inset
+        let maxY = rect.maxY - inset
+
+        // 4 subtle Stark HUD corner brackets
+        let corners: [(CGPoint, CGPoint, CGPoint)] = [
+            (CGPoint(x: minX, y: minY + len), CGPoint(x: minX, y: minY), CGPoint(x: minX + len, y: minY)),
+            (CGPoint(x: maxX - len, y: minY), CGPoint(x: maxX, y: minY), CGPoint(x: maxX, y: minY + len)),
+            (CGPoint(x: minX, y: maxY - len), CGPoint(x: minX, y: maxY), CGPoint(x: minX + len, y: maxY)),
+            (CGPoint(x: maxX - len, y: maxY), CGPoint(x: maxX, y: maxY), CGPoint(x: maxX, y: maxY - len))
+        ]
+        for (a, b, c) in corners {
+            ctx.move(to: a)
+            ctx.addLine(to: b)
+            ctx.addLine(to: c)
+        }
+        ctx.strokePath()
+    }
+}
+
+// MARK: - Live Audio Telemetry Bar (12 precision bars reacting to voice/mic RMS)
+
+private final class HUDWaveformView: UIView {
+    private var barLayers: [CALayer] = []
+    private let barCount = 12
+    private var currentColor = UIColor(red: 0.0, green: 0.898, blue: 1.0, alpha: 1.0)
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        for _ in 0..<barCount {
+            let l = CALayer()
+            l.backgroundColor = currentColor.withAlphaComponent(0.30).cgColor
+            l.cornerRadius = 1.5
+            layer.addSublayer(l)
+            barLayers.append(l)
+        }
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        update(level: 0.0, active: false, color: currentColor)
+    }
+
+    func update(level: Float, active: Bool, color: UIColor) {
+        currentColor = color
+        let w = bounds.width
+        let h = bounds.height
+        guard w > 0, h > 0 else { return }
+
+        let barWidth: CGFloat = 3.0
+        let spacing = (w - CGFloat(barCount) * barWidth) / CGFloat(max(1, barCount - 1))
+        let mid = CGFloat(barCount - 1) / 2.0
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for i in 0..<barCount {
+            let dist = abs(CGFloat(i) - mid) / max(1.0, mid)
+            let envelope = 1.0 - dist * 0.55
+            let jitter: CGFloat = active ? CGFloat.random(in: 0.72...1.08) : 1.0
+            let norm = active ? min(1.0, max(0.14, CGFloat(level) * envelope * jitter + 0.12)) : 0.12
+            let barH = max(2.5, h * norm)
+            let x = CGFloat(i) * (barWidth + spacing)
+            let y = (h - barH) * 0.5
+            barLayers[i].frame = CGRect(x: x, y: y, width: barWidth, height: barH)
+            barLayers[i].backgroundColor = color.withAlphaComponent(active ? 0.92 : 0.22).cgColor
+        }
+        CATransaction.commit()
     }
 }
 
@@ -29,7 +128,7 @@ final class SiriPlusOverlayManager {
     static let shared = SiriPlusOverlayManager()
 
     private var overlayWindow: SiriPlusPassThroughWindow?
-    private var rootVC: SiriPlusOverlayHostController?
+    private var rootVC: JarvisHUDHostController?
 
     private init() {}
 
@@ -40,7 +139,6 @@ final class SiriPlusOverlayManager {
                 return
             }
             guard let windowScene = self.activeWindowScene() else {
-                // Retry once SpringBoard's main scene is attached
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
                     self.installIfNeeded()
                 }
@@ -48,11 +146,10 @@ final class SiriPlusOverlayManager {
             }
 
             let window = SiriPlusPassThroughWindow(windowScene: windowScene)
-            // Level 1050: floats above apps & status bar while staying below keyboard and system pickers
             window.windowLevel = UIWindow.Level(rawValue: 1050)
             window.backgroundColor = .clear
 
-            let hostVC = SiriPlusOverlayHostController()
+            let hostVC = JarvisHUDHostController()
             hostVC.ownerWindow = window
             window.rootViewController = hostVC
             window.isHidden = false
@@ -60,7 +157,7 @@ final class SiriPlusOverlayManager {
             self.overlayWindow = window
             self.rootVC = hostVC
             self.refreshVisibility()
-            NSLog("[SiriPlus] Vietnamese Assistant overlay installed")
+            NSLog("[SiriPlus] J.A.R.V.I.S. Mark VI HUD overlay installed")
         }
     }
 
@@ -85,54 +182,94 @@ final class SiriPlusOverlayManager {
         }
     }
 
+    func dismissPanelIfOpen() {
+        DispatchQueue.main.async {
+            self.rootVC?.hidePanel()
+        }
+    }
+
     private func activeWindowScene() -> UIWindowScene? {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         return scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
     }
 }
 
-// MARK: - Overlay Host Controller (Floating Orb + Vietnamese Assistant Card)
+// MARK: - J.A.R.V.I.S. Iron Man HUD Host Controller (Mark VI Orb + Chat + Brain Vault)
 
-private final class SiriPlusOverlayHostController: UIViewController, UITextFieldDelegate, PHPickerViewControllerDelegate, UIDocumentPickerDelegate {
+private final class JarvisHUDHostController: UIViewController, UITextFieldDelegate, PHPickerViewControllerDelegate, UIDocumentPickerDelegate, UITableViewDataSource, UITableViewDelegate {
     weak var ownerWindow: SiriPlusPassThroughWindow?
 
-    private let orbButton = UIButton(type: .system)
-    private let backdropView = UIView()
-    private let cardView = UIVisualEffectView(effect: UIBlurEffect(style: .systemThickMaterial))
+    // Palette — Titanium Graphite Ramp + Arc Cyan Accent (Unslop + Impeccable)
+    private let bgChassis = UIColor(red: 0.031, green: 0.051, blue: 0.078, alpha: 0.95)   // #080D14
+    private let bgRecessed = UIColor(red: 0.055, green: 0.086, blue: 0.133, alpha: 0.96)  // #0E1622
+    private let hairlineBorder = UIColor(red: 0.118, green: 0.196, blue: 0.275, alpha: 0.9) // #1E3246
+    private let textPrimary = UIColor(red: 0.945, green: 0.969, blue: 0.988, alpha: 1.0)  // #F1F7FC
+    private let textSecondary = UIColor(red: 0.541, green: 0.651, blue: 0.757, alpha: 1.0) // #8AA6C1
+    private let arcCyan = UIColor(red: 0.0, green: 0.898, blue: 1.0, alpha: 1.0)          // #00E5FF
+    private let recordRed = UIColor(red: 0.937, green: 0.267, blue: 0.267, alpha: 1.0)    // #EF4444
+    private let listenAmber = UIColor(red: 0.961, green: 0.620, blue: 0.043, alpha: 1.0)  // #F59E0B
 
+    // Floating Mark VI Arc Reactor Orb
+    private let orbContainer = UIView()
+    private let floatingReactor = ArcReactorView()
+
+    // HUD Panel
+    private let backdropView = UIView()
+    private let hudContainer = UIView()
+    private let hudBlur = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterialDark))
+    private let hudReticles = HUDFrameOverlayView()
+
+    // Header
+    private let headerReactor = ArcReactorView()
     private let titleLabel = UILabel()
     private let statusLabel = UILabel()
+    private let waveformView = HUDWaveformView()
+    private let speakToggleButton = UIButton(type: .system)
+
+    // 2-Tab Instrument Switcher
+    private let tabControl = UISegmentedControl(items: ["Hội thoại", "Trí não"])
+
+    // Tab 0: Chat View
+    private let chatContainer = UIView()
     private let chatTextView = UITextView()
     private let attachmentBar = UIView()
     private let attachmentLabel = UILabel()
     private let inputField = UITextField()
     private let micButton = UIButton(type: .system)
     private let sendButton = UIButton(type: .system)
-    private let speakToggleButton = UIButton(type: .system)
 
-    private var cardBottomConstraint: NSLayoutConstraint?
+    // Tab 1: Jarvis Brain Vault View
+    private let brainContainer = UIView()
+    private let brainTableView = UITableView(frame: .zero, style: .plain)
+    private let brainEmptyLabel = UILabel()
 
-    // Recording & attachment state
+    private var hudBottomConstraint: NSLayoutConstraint?
+
+    // Picker intent mode (attach to current message vs save permanently to Brain)
+    private var pickerSavesToBrain = false
+
+    // Audio recording state (lossless 16kHz 16-bit mono WAV)
     private var audioRecorder: AVAudioRecorder?
     private var recordingURL: URL?
     private var isRecording = false
     private var isBusy = false
-    private var recordingTimer: Timer?
-    private var recordingSeconds = 0
+    private var recordingMeterTimer: Timer?
+    private var recordingStartTime: Date?
 
     private var attachedImageData: Data?
     private var attachedImageName: String?
     private var attachedFile: (name: String, content: String)?
     private var lastReplyText: String = ""
-
     private let transcriptLog = NSMutableAttributedString()
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .clear
-        setupFloatingOrb()
-        setupAssistantCard()
+        setupFloatingArcOrb()
+        setupIronManHUD()
         setupKeyboardObservers()
+        bindSpeakerTelemetry()
+        loadPersistedConversationPreview()
     }
 
     deinit {
@@ -140,46 +277,82 @@ private final class SiriPlusOverlayHostController: UIViewController, UITextField
     }
 
     func setOrbVisible(_ visible: Bool) {
-        orbButton.isHidden = !visible || (ownerWindow?.isPanelPresented == true)
+        orbContainer.isHidden = !visible || (ownerWindow?.isPanelPresented == true)
     }
 
-    // MARK: - Floating Orb
+    private func bindSpeakerTelemetry() {
+        VietnameseSpeaker.shared.onSpeakingStateChanged = { [weak self] speaking in
+            guard let self = self else { return }
+            if speaking {
+                self.floatingReactor.setState(.speaking)
+                self.headerReactor.setState(.speaking)
+                self.speakToggleButton.setImage(UIImage(systemName: "speaker.slash.fill"), for: .normal)
+                self.speakToggleButton.tintColor = self.arcCyan
+                if !self.isRecording && !self.isBusy {
+                    self.statusLabel.text = "Đang phát giọng J.A.R.V.I.S."
+                }
+            } else {
+                if !self.isRecording && !self.isBusy {
+                    self.floatingReactor.setState(.idle)
+                    self.headerReactor.setState(.idle)
+                    self.waveformView.update(level: 0.0, active: false, color: self.arcCyan)
+                    self.statusLabel.text = self.idleStatusText()
+                }
+                self.speakToggleButton.setImage(UIImage(systemName: "speaker.wave.2"), for: .normal)
+                self.speakToggleButton.tintColor = self.textSecondary
+            }
+        }
 
-    private func setupFloatingOrb() {
-        let size: CGFloat = 48
-        orbButton.frame = CGRect(x: UIScreen.main.bounds.width - size - 12, y: 180, width: size, height: size)
-        orbButton.backgroundColor = UIColor.systemBlue.withAlphaComponent(0.88)
-        orbButton.tintColor = .white
-        orbButton.layer.cornerRadius = size / 2
-        orbButton.layer.shadowColor = UIColor.black.cgColor
-        orbButton.layer.shadowOpacity = 0.35
-        orbButton.layer.shadowRadius = 6
-        orbButton.layer.shadowOffset = CGSize(width: 0, height: 3)
-        orbButton.setImage(UIImage(systemName: "sparkles"), for: .normal)
-        orbButton.addTarget(self, action: #selector(orbTapped), for: .touchUpInside)
+        VietnameseSpeaker.shared.onAudioLevelChanged = { [weak self] level in
+            guard let self = self else { return }
+            guard !self.isRecording else { return }
+            self.floatingReactor.updateAudioLevel(level)
+            self.headerReactor.updateAudioLevel(level)
+            self.waveformView.update(level: level, active: level > 0.02, color: self.arcCyan)
+        }
+    }
 
+    private func idleStatusText() -> String {
+        let model = PreferenceManager.shared.preferences.getModel()
+        let count = JarvisBrain.shared.items.count + JarvisBrain.shared.memories.count
+        return "\(model) • \(count) mục trí nhớ"
+    }
+
+    // MARK: - Floating Mark VI Arc Reactor Orb
+
+    private func setupFloatingArcOrb() {
+        let size: CGFloat = 56
+        orbContainer.frame = CGRect(x: UIScreen.main.bounds.width - size - 12, y: 180, width: size, height: size)
+        orbContainer.backgroundColor = .clear
+
+        floatingReactor.frame = orbContainer.bounds
+        floatingReactor.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        orbContainer.addSubview(floatingReactor)
+
+        let tap = UITapGestureRecognizer(target: self, action: #selector(orbTapped))
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handleOrbPan(_:)))
-        orbButton.addGestureRecognizer(pan)
+        orbContainer.addGestureRecognizer(tap)
+        orbContainer.addGestureRecognizer(pan)
 
-        view.addSubview(orbButton)
-        ownerWindow?.floatingOrb = orbButton
+        view.addSubview(orbContainer)
+        ownerWindow?.floatingOrb = orbContainer
     }
 
     @objc private func handleOrbPan(_ gesture: UIPanGestureRecognizer) {
         let translation = gesture.translation(in: view)
-        var center = orbButton.center
+        var center = orbContainer.center
         center.x += translation.x
         center.y += translation.y
-        orbButton.center = center
+        orbContainer.center = center
         gesture.setTranslation(.zero, in: view)
 
         if gesture.state == .ended || gesture.state == .cancelled {
             let bounds = view.bounds
-            let half = orbButton.bounds.width / 2
+            let half = orbContainer.bounds.width / 2
             let snapX: CGFloat = (center.x < bounds.midX) ? (half + 10) : (bounds.width - half - 10)
-            let clampedY = min(max(center.y, 70), bounds.height - 90)
-            UIView.animate(withDuration: 0.25) {
-                self.orbButton.center = CGPoint(x: snapX, y: clampedY)
+            let clampedY = min(max(center.y, 72), bounds.height - 96)
+            UIView.animate(withDuration: 0.24, delay: 0, options: [.curveEaseOut]) {
+                self.orbContainer.center = CGPoint(x: snapX, y: clampedY)
             }
         }
     }
@@ -188,130 +361,107 @@ private final class SiriPlusOverlayHostController: UIViewController, UITextField
         showPanel()
     }
 
-    // MARK: - Assistant Card UI
+    // MARK: - Iron Man HUD Panel Layout (4px Grid, Quiet Titanium Chrome, Zero Emojis)
 
-    private func setupAssistantCard() {
-        backdropView.backgroundColor = UIColor.black.withAlphaComponent(0.35)
+    private func setupIronManHUD() {
+        backdropView.backgroundColor = UIColor.black.withAlphaComponent(0.45)
         backdropView.translatesAutoresizingMaskIntoConstraints = false
         backdropView.isHidden = true
-        let tapOutside = UITapGestureRecognizer(target: self, action: #selector(hidePanel))
-        backdropView.addGestureRecognizer(tapOutside)
+        let tapOut = UITapGestureRecognizer(target: self, action: #selector(hidePanel))
+        backdropView.addGestureRecognizer(tapOut)
         view.addSubview(backdropView)
 
-        cardView.layer.cornerRadius = 20
-        cardView.clipsToBounds = true
-        cardView.layer.borderWidth = 0.8
-        cardView.layer.borderColor = UIColor.separator.cgColor
-        cardView.translatesAutoresizingMaskIntoConstraints = false
-        cardView.isHidden = true
-        view.addSubview(cardView)
+        hudContainer.backgroundColor = bgChassis
+        hudContainer.layer.cornerRadius = 16
+        hudContainer.layer.borderWidth = 1.0
+        hudContainer.layer.borderColor = hairlineBorder.cgColor
+        hudContainer.clipsToBounds = true
+        hudContainer.translatesAutoresizingMaskIntoConstraints = false
+        hudContainer.isHidden = true
+        view.addSubview(hudContainer)
 
-        let content = cardView.contentView
+        hudBlur.translatesAutoresizingMaskIntoConstraints = false
+        hudBlur.alpha = 0.45
+        hudContainer.addSubview(hudBlur)
 
-        // Header bar
-        titleLabel.text = "SiriPlus AI"
-        titleLabel.font = .boldSystemFont(ofSize: 17)
+        hudReticles.translatesAutoresizingMaskIntoConstraints = false
+        hudContainer.addSubview(hudReticles)
+
+        // Header Row (4px grid)
+        headerReactor.translatesAutoresizingMaskIntoConstraints = false
+
+        titleLabel.text = "J.A.R.V.I.S."
+        titleLabel.font = .systemFont(ofSize: 16, weight: .semibold)
+        titleLabel.textColor = textPrimary
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        statusLabel.text = "Sẵn sàng • Nhấn 🎙️ để nói Tiếng Việt"
-        statusLabel.font = .systemFont(ofSize: 12)
-        statusLabel.textColor = .secondaryLabel
+        statusLabel.text = idleStatusText()
+        statusLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        statusLabel.textColor = textSecondary
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        speakToggleButton.setImage(UIImage(systemName: "speaker.wave.2.fill"), for: .normal)
+        waveformView.translatesAutoresizingMaskIntoConstraints = false
+
+        let iconCfg = UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
+        speakToggleButton.setImage(UIImage(systemName: "speaker.wave.2", withConfiguration: iconCfg), for: .normal)
+        speakToggleButton.tintColor = textSecondary
         speakToggleButton.addTarget(self, action: #selector(replayOrStopSpeech), for: .touchUpInside)
-        speakToggleButton.translatesAutoresizingMaskIntoConstraints = false
 
         let resetButton = UIButton(type: .system)
-        resetButton.setImage(UIImage(systemName: "trash"), for: .normal)
-        resetButton.tintColor = .systemOrange
+        resetButton.setImage(UIImage(systemName: "arrow.counterclockwise", withConfiguration: iconCfg), for: .normal)
+        resetButton.tintColor = textSecondary
         resetButton.addTarget(self, action: #selector(resetConversation), for: .touchUpInside)
-        resetButton.translatesAutoresizingMaskIntoConstraints = false
 
         let closeButton = UIButton(type: .system)
-        closeButton.setImage(UIImage(systemName: "xmark.circle.fill"), for: .normal)
-        closeButton.tintColor = .secondaryLabel
+        closeButton.setImage(UIImage(systemName: "xmark", withConfiguration: iconCfg), for: .normal)
+        closeButton.tintColor = textSecondary
         closeButton.addTarget(self, action: #selector(hidePanel), for: .touchUpInside)
-        closeButton.translatesAutoresizingMaskIntoConstraints = false
 
-        let headerButtons = UIStackView(arrangedSubviews: [speakToggleButton, resetButton, closeButton])
-        headerButtons.axis = .horizontal
-        headerButtons.spacing = 14
-        headerButtons.translatesAutoresizingMaskIntoConstraints = false
-
-        // Chat log view
-        chatTextView.backgroundColor = UIColor.secondarySystemBackground.withAlphaComponent(0.55)
-        chatTextView.layer.cornerRadius = 12
-        chatTextView.isEditable = false
-        chatTextView.font = .systemFont(ofSize: 15)
-        chatTextView.textContainerInset = UIEdgeInsets(top: 10, left: 10, bottom: 10, right: 10)
-        chatTextView.translatesAutoresizingMaskIntoConstraints = false
-
-        // Attachment indicator bar
-        attachmentBar.backgroundColor = UIColor.systemBlue.withAlphaComponent(0.14)
-        attachmentBar.layer.cornerRadius = 8
-        attachmentBar.isHidden = true
-        attachmentBar.translatesAutoresizingMaskIntoConstraints = false
-
-        attachmentLabel.font = .systemFont(ofSize: 12, weight: .medium)
-        attachmentLabel.textColor = .systemBlue
-        attachmentLabel.translatesAutoresizingMaskIntoConstraints = false
-
-        let clearAttachBtn = UIButton(type: .system)
-        clearAttachBtn.setImage(UIImage(systemName: "xmark.circle.fill"), for: .normal)
-        clearAttachBtn.tintColor = .systemBlue
-        clearAttachBtn.addTarget(self, action: #selector(clearAttachments), for: .touchUpInside)
-        clearAttachBtn.translatesAutoresizingMaskIntoConstraints = false
-
-        attachmentBar.addSubview(attachmentLabel)
-        attachmentBar.addSubview(clearAttachBtn)
-
-        // Bottom controls
-        let photoBtn = UIButton(type: .system)
-        photoBtn.setImage(UIImage(systemName: "photo"), for: .normal)
-        photoBtn.addTarget(self, action: #selector(pickPhotoTapped), for: .touchUpInside)
-
-        let fileBtn = UIButton(type: .system)
-        fileBtn.setImage(UIImage(systemName: "doc.text"), for: .normal)
-        fileBtn.addTarget(self, action: #selector(pickFileTapped), for: .touchUpInside)
-
-        inputField.placeholder = "Hỏi tiếng Việt, mở app, đọc ảnh/tệp..."
-        inputField.borderStyle = .roundedRect
-        inputField.font = .systemFont(ofSize: 14)
-        inputField.returnKeyType = .send
-        inputField.delegate = self
-
-        sendButton.setImage(UIImage(systemName: "paperplane.fill"), for: .normal)
-        sendButton.addTarget(self, action: #selector(sendTextTapped), for: .touchUpInside)
-
-        micButton.setImage(UIImage(systemName: "mic.fill"), for: .normal)
-        micButton.tintColor = .white
-        micButton.backgroundColor = .systemBlue
-        micButton.layer.cornerRadius = 18
-        micButton.addTarget(self, action: #selector(micTapped), for: .touchUpInside)
-
-        for btn in [photoBtn, fileBtn, sendButton] {
-            btn.widthAnchor.constraint(equalToConstant: 32).isActive = true
-            btn.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        for b in [speakToggleButton, resetButton, closeButton] {
+            b.widthAnchor.constraint(equalToConstant: 32).isActive = true
+            b.heightAnchor.constraint(equalToConstant: 32).isActive = true
         }
-        micButton.widthAnchor.constraint(equalToConstant: 36).isActive = true
-        micButton.heightAnchor.constraint(equalToConstant: 36).isActive = true
 
-        let inputRow = UIStackView(arrangedSubviews: [photoBtn, fileBtn, inputField, sendButton, micButton])
-        inputRow.axis = .horizontal
-        inputRow.spacing = 6
-        inputRow.alignment = .center
-        inputRow.translatesAutoresizingMaskIntoConstraints = false
+        let headerActions = UIStackView(arrangedSubviews: [speakToggleButton, resetButton, closeButton])
+        headerActions.axis = .horizontal
+        headerActions.spacing = 4
+        headerActions.translatesAutoresizingMaskIntoConstraints = false
 
-        content.addSubview(titleLabel)
-        content.addSubview(statusLabel)
-        content.addSubview(headerButtons)
-        content.addSubview(chatTextView)
-        content.addSubview(attachmentBar)
-        content.addSubview(inputRow)
+        // Divider under header
+        let divider = UIView()
+        divider.backgroundColor = hairlineBorder
+        divider.translatesAutoresizingMaskIntoConstraints = false
 
-        let bottomConstraint = cardView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16)
-        self.cardBottomConstraint = bottomConstraint
+        // 2-Tab Instrument Switcher
+        tabControl.selectedSegmentIndex = 0
+        tabControl.backgroundColor = bgRecessed
+        tabControl.selectedSegmentTintColor = UIColor(red: 0.11, green: 0.19, blue: 0.28, alpha: 1.0)
+        tabControl.setTitleTextAttributes([.foregroundColor: textSecondary, .font: UIFont.systemFont(ofSize: 13, weight: .medium)], for: .normal)
+        tabControl.setTitleTextAttributes([.foregroundColor: arcCyan, .font: UIFont.systemFont(ofSize: 13, weight: .semibold)], for: .selected)
+        tabControl.addTarget(self, action: #selector(tabChanged), for: .valueChanged)
+        tabControl.translatesAutoresizingMaskIntoConstraints = false
+
+        hudContainer.addSubview(headerReactor)
+        hudContainer.addSubview(titleLabel)
+        hudContainer.addSubview(statusLabel)
+        hudContainer.addSubview(waveformView)
+        hudContainer.addSubview(headerActions)
+        hudContainer.addSubview(divider)
+        hudContainer.addSubview(tabControl)
+
+        // Tab 0: Chat Container
+        chatContainer.translatesAutoresizingMaskIntoConstraints = false
+        hudContainer.addSubview(chatContainer)
+        setupChatTab()
+
+        // Tab 1: Brain Vault Container
+        brainContainer.translatesAutoresizingMaskIntoConstraints = false
+        brainContainer.isHidden = true
+        hudContainer.addSubview(brainContainer)
+        setupBrainTab()
+
+        let bottomConstraint = hudContainer.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16)
+        self.hudBottomConstraint = bottomConstraint
 
         NSLayoutConstraint.activate([
             backdropView.topAnchor.constraint(equalTo: view.topAnchor),
@@ -319,47 +469,403 @@ private final class SiriPlusOverlayHostController: UIViewController, UITextField
             backdropView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             backdropView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
-            cardView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
-            cardView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
+            hudContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
+            hudContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
             bottomConstraint,
-            cardView.heightAnchor.constraint(equalTo: view.heightAnchor, multiplier: 0.56),
+            hudContainer.heightAnchor.constraint(equalTo: view.heightAnchor, multiplier: 0.62),
 
-            titleLabel.topAnchor.constraint(equalTo: content.topAnchor, constant: 14),
-            titleLabel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 14),
+            hudBlur.topAnchor.constraint(equalTo: hudContainer.topAnchor),
+            hudBlur.leadingAnchor.constraint(equalTo: hudContainer.leadingAnchor),
+            hudBlur.trailingAnchor.constraint(equalTo: hudContainer.trailingAnchor),
+            hudBlur.bottomAnchor.constraint(equalTo: hudContainer.bottomAnchor),
 
-            headerButtons.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
-            headerButtons.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -14),
+            hudReticles.topAnchor.constraint(equalTo: hudContainer.topAnchor),
+            hudReticles.leadingAnchor.constraint(equalTo: hudContainer.leadingAnchor),
+            hudReticles.trailingAnchor.constraint(equalTo: hudContainer.trailingAnchor),
+            hudReticles.bottomAnchor.constraint(equalTo: hudContainer.bottomAnchor),
+
+            headerReactor.topAnchor.constraint(equalTo: hudContainer.topAnchor, constant: 12),
+            headerReactor.leadingAnchor.constraint(equalTo: hudContainer.leadingAnchor, constant: 16),
+            headerReactor.widthAnchor.constraint(equalToConstant: 32),
+            headerReactor.heightAnchor.constraint(equalToConstant: 32),
+
+            titleLabel.topAnchor.constraint(equalTo: hudContainer.topAnchor, constant: 12),
+            titleLabel.leadingAnchor.constraint(equalTo: headerReactor.trailingAnchor, constant: 12),
 
             statusLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 2),
-            statusLabel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 14),
-            statusLabel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -14),
+            statusLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
+            statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: waveformView.leadingAnchor, constant: -8),
 
-            chatTextView.topAnchor.constraint(equalTo: statusLabel.bottomAnchor, constant: 10),
-            chatTextView.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
-            chatTextView.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
+            waveformView.centerYAnchor.constraint(equalTo: headerReactor.centerYAnchor),
+            waveformView.trailingAnchor.constraint(equalTo: headerActions.leadingAnchor, constant: -8),
+            waveformView.widthAnchor.constraint(equalToConstant: 56),
+            waveformView.heightAnchor.constraint(equalToConstant: 18),
+
+            headerActions.centerYAnchor.constraint(equalTo: headerReactor.centerYAnchor),
+            headerActions.trailingAnchor.constraint(equalTo: hudContainer.trailingAnchor, constant: -12),
+
+            divider.topAnchor.constraint(equalTo: headerReactor.bottomAnchor, constant: 12),
+            divider.leadingAnchor.constraint(equalTo: hudContainer.leadingAnchor),
+            divider.trailingAnchor.constraint(equalTo: hudContainer.trailingAnchor),
+            divider.heightAnchor.constraint(equalToConstant: 1),
+
+            tabControl.topAnchor.constraint(equalTo: divider.bottomAnchor, constant: 12),
+            tabControl.leadingAnchor.constraint(equalTo: hudContainer.leadingAnchor, constant: 16),
+            tabControl.trailingAnchor.constraint(equalTo: hudContainer.trailingAnchor, constant: -16),
+            tabControl.heightAnchor.constraint(equalToConstant: 32),
+
+            chatContainer.topAnchor.constraint(equalTo: tabControl.bottomAnchor, constant: 12),
+            chatContainer.leadingAnchor.constraint(equalTo: hudContainer.leadingAnchor, constant: 16),
+            chatContainer.trailingAnchor.constraint(equalTo: hudContainer.trailingAnchor, constant: -16),
+            chatContainer.bottomAnchor.constraint(equalTo: hudContainer.bottomAnchor, constant: -16),
+
+            brainContainer.topAnchor.constraint(equalTo: tabControl.bottomAnchor, constant: 12),
+            brainContainer.leadingAnchor.constraint(equalTo: hudContainer.leadingAnchor, constant: 16),
+            brainContainer.trailingAnchor.constraint(equalTo: hudContainer.trailingAnchor, constant: -16),
+            brainContainer.bottomAnchor.constraint(equalTo: hudContainer.bottomAnchor, constant: -16)
+        ])
+    }
+
+    private func setupChatTab() {
+        chatTextView.backgroundColor = bgRecessed
+        chatTextView.layer.cornerRadius = 12
+        chatTextView.layer.borderWidth = 1.0
+        chatTextView.layer.borderColor = hairlineBorder.cgColor
+        chatTextView.isEditable = false
+        chatTextView.textContainerInset = UIEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
+        chatTextView.indicatorStyle = .white
+        chatTextView.translatesAutoresizingMaskIntoConstraints = false
+
+        attachmentBar.backgroundColor = UIColor(red: 0.0, green: 0.898, blue: 1.0, alpha: 0.12)
+        attachmentBar.layer.cornerRadius = 8
+        attachmentBar.layer.borderWidth = 1.0
+        attachmentBar.layer.borderColor = arcCyan.withAlphaComponent(0.35).cgColor
+        attachmentBar.isHidden = true
+        attachmentBar.translatesAutoresizingMaskIntoConstraints = false
+
+        attachmentLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        attachmentLabel.textColor = arcCyan
+        attachmentLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let clearAttachBtn = UIButton(type: .system)
+        clearAttachBtn.setImage(UIImage(systemName: "xmark"), for: .normal)
+        clearAttachBtn.tintColor = arcCyan
+        clearAttachBtn.addTarget(self, action: #selector(clearAttachments), for: .touchUpInside)
+        clearAttachBtn.translatesAutoresizingMaskIntoConstraints = false
+
+        attachmentBar.addSubview(attachmentLabel)
+        attachmentBar.addSubview(clearAttachBtn)
+
+        let iconCfg = UIImage.SymbolConfiguration(pointSize: 16, weight: .medium)
+        let photoBtn = UIButton(type: .system)
+        photoBtn.setImage(UIImage(systemName: "photo", withConfiguration: iconCfg), for: .normal)
+        photoBtn.tintColor = textSecondary
+        photoBtn.addTarget(self, action: #selector(attachPhotoTapped), for: .touchUpInside)
+
+        let fileBtn = UIButton(type: .system)
+        fileBtn.setImage(UIImage(systemName: "doc.text", withConfiguration: iconCfg), for: .normal)
+        fileBtn.tintColor = textSecondary
+        fileBtn.addTarget(self, action: #selector(attachFileTapped), for: .touchUpInside)
+
+        inputField.backgroundColor = bgRecessed
+        inputField.textColor = textPrimary
+        inputField.tintColor = arcCyan
+        inputField.layer.cornerRadius = 8
+        inputField.layer.borderWidth = 1.0
+        inputField.layer.borderColor = hairlineBorder.cgColor
+        inputField.font = .systemFont(ofSize: 14, weight: .regular)
+        inputField.attributedPlaceholder = NSAttributedString(
+            string: "Nhập lệnh cho J.A.R.V.I.S.",
+            attributes: [.foregroundColor: textSecondary.withAlphaComponent(0.75)]
+        )
+        let leftPad = UIView(frame: CGRect(x: 0, y: 0, width: 10, height: 36))
+        inputField.leftView = leftPad
+        inputField.leftViewMode = .always
+        inputField.returnKeyType = .send
+        inputField.delegate = self
+
+        sendButton.setImage(UIImage(systemName: "paperplane.fill", withConfiguration: iconCfg), for: .normal)
+        sendButton.tintColor = arcCyan
+        sendButton.addTarget(self, action: #selector(sendTextTapped), for: .touchUpInside)
+
+        micButton.setImage(UIImage(systemName: "mic.fill", withConfiguration: iconCfg), for: .normal)
+        micButton.tintColor = bgChassis
+        micButton.backgroundColor = arcCyan
+        micButton.layer.cornerRadius = 18
+        micButton.addTarget(self, action: #selector(micTapped), for: .touchUpInside)
+
+        for b in [photoBtn, fileBtn, sendButton] {
+            b.widthAnchor.constraint(equalToConstant: 32).isActive = true
+            b.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        }
+        micButton.widthAnchor.constraint(equalToConstant: 36).isActive = true
+        micButton.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        inputField.heightAnchor.constraint(equalToConstant: 36).isActive = true
+
+        let inputRow = UIStackView(arrangedSubviews: [photoBtn, fileBtn, inputField, sendButton, micButton])
+        inputRow.axis = .horizontal
+        inputRow.spacing = 8
+        inputRow.alignment = .center
+        inputRow.translatesAutoresizingMaskIntoConstraints = false
+
+        chatContainer.addSubview(chatTextView)
+        chatContainer.addSubview(attachmentBar)
+        chatContainer.addSubview(inputRow)
+
+        NSLayoutConstraint.activate([
+            chatTextView.topAnchor.constraint(equalTo: chatContainer.topAnchor),
+            chatTextView.leadingAnchor.constraint(equalTo: chatContainer.leadingAnchor),
+            chatTextView.trailingAnchor.constraint(equalTo: chatContainer.trailingAnchor),
             chatTextView.bottomAnchor.constraint(equalTo: attachmentBar.topAnchor, constant: -8),
 
-            attachmentBar.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
-            attachmentBar.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
+            attachmentBar.leadingAnchor.constraint(equalTo: chatContainer.leadingAnchor),
+            attachmentBar.trailingAnchor.constraint(equalTo: chatContainer.trailingAnchor),
             attachmentBar.bottomAnchor.constraint(equalTo: inputRow.topAnchor, constant: -8),
             attachmentBar.heightAnchor.constraint(equalToConstant: 28),
 
             attachmentLabel.leadingAnchor.constraint(equalTo: attachmentBar.leadingAnchor, constant: 10),
             attachmentLabel.centerYAnchor.constraint(equalTo: attachmentBar.centerYAnchor),
-            attachmentLabel.trailingAnchor.constraint(equalTo: clearAttachBtn.leadingAnchor, constant: -6),
+            attachmentLabel.trailingAnchor.constraint(equalTo: clearAttachBtn.leadingAnchor, constant: -8),
 
-            clearAttachBtn.trailingAnchor.constraint(equalTo: attachmentBar.trailingAnchor, constant: -6),
+            clearAttachBtn.trailingAnchor.constraint(equalTo: attachmentBar.trailingAnchor, constant: -8),
             clearAttachBtn.centerYAnchor.constraint(equalTo: attachmentBar.centerYAnchor),
             clearAttachBtn.widthAnchor.constraint(equalToConstant: 24),
 
-            inputRow.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 10),
-            inputRow.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -10),
-            inputRow.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -12),
+            inputRow.leadingAnchor.constraint(equalTo: chatContainer.leadingAnchor),
+            inputRow.trailingAnchor.constraint(equalTo: chatContainer.trailingAnchor),
+            inputRow.bottomAnchor.constraint(equalTo: chatContainer.bottomAnchor),
             inputRow.heightAnchor.constraint(equalToConstant: 40)
         ])
-
-        appendLog(sender: "SiriPlus", text: "Xin chào! Nhấn 🎙️ để nói Tiếng Việt trực tiếp, bấm 📷 để gửi ảnh, 📄 để chọn file PDF/TXT, hoặc gõ yêu cầu mở app ngay tại đây.", isUser: false)
     }
+
+    private func setupBrainTab() {
+        let btnCfg = UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+
+        let addImgBtn = makeHUDActionButton(title: "Lưu Ảnh / Thời khóa biểu", icon: "photo.on.rectangle", cfg: btnCfg)
+        addImgBtn.addTarget(self, action: #selector(saveImageToBrainTapped), for: .touchUpInside)
+
+        let addFileBtn = makeHUDActionButton(title: "Lưu Tệp PDF / TXT", icon: "doc.badge.plus", cfg: btnCfg)
+        addFileBtn.addTarget(self, action: #selector(saveFileToBrainTapped), for: .touchUpInside)
+
+        let addFactBtn = makeHUDActionButton(title: "Ghi nhớ", icon: "plus", cfg: btnCfg)
+        addFactBtn.addTarget(self, action: #selector(addMemoryFactTapped), for: .touchUpInside)
+
+        let actionRow = UIStackView(arrangedSubviews: [addImgBtn, addFileBtn, addFactBtn])
+        actionRow.axis = .horizontal
+        actionRow.spacing = 8
+        actionRow.distribution = .fillProportionally
+        actionRow.translatesAutoresizingMaskIntoConstraints = false
+
+        brainTableView.backgroundColor = bgRecessed
+        brainTableView.layer.cornerRadius = 12
+        brainTableView.layer.borderWidth = 1.0
+        brainTableView.layer.borderColor = hairlineBorder.cgColor
+        brainTableView.separatorColor = hairlineBorder
+        brainTableView.dataSource = self
+        brainTableView.delegate = self
+        brainTableView.translatesAutoresizingMaskIntoConstraints = false
+
+        brainEmptyLabel.text = "Chưa có dữ liệu trong Trí não.\nLưu ảnh thời khóa biểu, tệp PDF/TXT hoặc thông tin cá nhân để J.A.R.V.I.S. ghi nhớ lâu dài."
+        brainEmptyLabel.numberOfLines = 0
+        brainEmptyLabel.textAlignment = .center
+        brainEmptyLabel.font = .systemFont(ofSize: 13)
+        brainEmptyLabel.textColor = textSecondary
+        brainEmptyLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        brainContainer.addSubview(actionRow)
+        brainContainer.addSubview(brainTableView)
+        brainContainer.addSubview(brainEmptyLabel)
+
+        NSLayoutConstraint.activate([
+            actionRow.topAnchor.constraint(equalTo: brainContainer.topAnchor),
+            actionRow.leadingAnchor.constraint(equalTo: brainContainer.leadingAnchor),
+            actionRow.trailingAnchor.constraint(equalTo: brainContainer.trailingAnchor),
+            actionRow.heightAnchor.constraint(equalToConstant: 36),
+
+            brainTableView.topAnchor.constraint(equalTo: actionRow.bottomAnchor, constant: 12),
+            brainTableView.leadingAnchor.constraint(equalTo: brainContainer.leadingAnchor),
+            brainTableView.trailingAnchor.constraint(equalTo: brainContainer.trailingAnchor),
+            brainTableView.bottomAnchor.constraint(equalTo: brainContainer.bottomAnchor),
+
+            brainEmptyLabel.centerYAnchor.constraint(equalTo: brainTableView.centerYAnchor),
+            brainEmptyLabel.leadingAnchor.constraint(equalTo: brainTableView.leadingAnchor, constant: 20),
+            brainEmptyLabel.trailingAnchor.constraint(equalTo: brainTableView.trailingAnchor, constant: -20)
+        ])
+    }
+
+    private func makeHUDActionButton(title: String, icon: String, cfg: UIImage.SymbolConfiguration) -> UIButton {
+        let btn = UIButton(type: .system)
+        btn.setImage(UIImage(systemName: icon, withConfiguration: cfg), for: .normal)
+        btn.setTitle(" " + title, for: .normal)
+        btn.titleLabel?.font = .systemFont(ofSize: 12, weight: .medium)
+        btn.titleLabel?.lineBreakMode = .byTruncatingTail
+        btn.tintColor = arcCyan
+        btn.setTitleColor(textPrimary, for: .normal)
+        btn.backgroundColor = bgRecessed
+        btn.layer.cornerRadius = 8
+        btn.layer.borderWidth = 1.0
+        btn.layer.borderColor = hairlineBorder.cgColor
+        btn.contentEdgeInsets = UIEdgeInsets(top: 0, left: 8, bottom: 0, right: 8)
+        return btn
+    }
+
+    @objc private func tabChanged() {
+        let showBrain = (tabControl.selectedSegmentIndex == 1)
+        chatContainer.isHidden = showBrain
+        brainContainer.isHidden = !showBrain
+        if showBrain {
+            view.endEditing(true)
+            refreshBrainTable()
+        }
+    }
+
+    private func refreshBrainTable() {
+        JarvisBrain.shared.reload()
+        brainTableView.reloadData()
+        let isEmpty = JarvisBrain.shared.items.isEmpty && JarvisBrain.shared.memories.isEmpty
+        brainEmptyLabel.isHidden = !isEmpty
+        statusLabel.text = idleStatusText()
+    }
+
+    // MARK: - Brain Vault TableView (Section 0: Images & Files, Section 1: Long-term Memory Facts)
+
+    func numberOfSections(in tableView: UITableView) -> Int {
+        return 2
+    }
+
+    func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        if section == 0 {
+            return JarvisBrain.shared.items.isEmpty ? nil : "Ảnh & Tệp đã lưu (\(JarvisBrain.shared.items.count))"
+        }
+        return JarvisBrain.shared.memories.isEmpty ? nil : "Ghi nhớ về ngài (\(JarvisBrain.shared.memories.count))"
+    }
+
+    func tableView(_ tableView: UITableView, willDisplayHeaderView view: UIView, forSection section: Int) {
+        if let header = view as? UITableViewHeaderFooterView {
+            header.contentView.backgroundColor = bgChassis
+            header.textLabel?.textColor = textSecondary
+            header.textLabel?.font = .systemFont(ofSize: 12, weight: .semibold)
+        }
+    }
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        return section == 0 ? JarvisBrain.shared.items.count : JarvisBrain.shared.memories.count
+    }
+
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "BrainCell")
+            ?? UITableViewCell(style: .subtitle, reuseIdentifier: "BrainCell")
+        cell.backgroundColor = .clear
+        cell.textLabel?.textColor = textPrimary
+        cell.textLabel?.font = .systemFont(ofSize: 14, weight: .medium)
+        cell.detailTextLabel?.textColor = textSecondary
+        cell.detailTextLabel?.font = .systemFont(ofSize: 12)
+        cell.detailTextLabel?.numberOfLines = 2
+        cell.selectionStyle = .none
+
+        let iconCfg = UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
+        if indexPath.section == 0 {
+            let item = JarvisBrain.shared.items[indexPath.row]
+            let iconName = (item.kind == "image") ? "photo" : "doc.text"
+            cell.imageView?.image = UIImage(systemName: iconName, withConfiguration: iconCfg)
+            cell.imageView?.tintColor = arcCyan
+            cell.textLabel?.text = item.title
+            cell.detailTextLabel?.text = item.summary
+        } else {
+            let fact = JarvisBrain.shared.memories[indexPath.row]
+            cell.imageView?.image = UIImage(systemName: "bookmark", withConfiguration: iconCfg)
+            cell.imageView?.tintColor = textSecondary
+            cell.textLabel?.text = fact.fact
+            cell.detailTextLabel?.text = fact.createdAt
+        }
+        return cell
+    }
+
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        if indexPath.section == 0 {
+            let item = JarvisBrain.shared.items[indexPath.row]
+            let alert = UIAlertController(title: item.title, message: String(item.extractedContent.prefix(600)), preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "Phân tích ngay", style: .default) { _ in
+                self.tabControl.selectedSegmentIndex = 0
+                self.tabChanged()
+                self.runPromptFromUI("Hãy phân tích và tóm tắt chi tiết nội dung mục '\(item.title)' trong Trí não Jarvis.")
+            })
+            alert.addAction(UIAlertAction(title: "Xóa mục này", style: .destructive) { _ in
+                JarvisBrain.shared.removeKnowledgeItem(id: item.id)
+                self.refreshBrainTable()
+            })
+            alert.addAction(UIAlertAction(title: "Đóng", style: .cancel))
+            present(alert, animated: true)
+        } else {
+            let fact = JarvisBrain.shared.memories[indexPath.row]
+            let alert = UIAlertController(title: "Ghi nhớ dài hạn", message: fact.fact, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "Xóa ghi nhớ", style: .destructive) { _ in
+                JarvisBrain.shared.removeFact(id: fact.id)
+                self.refreshBrainTable()
+            })
+            alert.addAction(UIAlertAction(title: "Đóng", style: .cancel))
+            present(alert, animated: true)
+        }
+    }
+
+    // MARK: - Save Directly to Jarvis Brain
+
+    @objc private func saveImageToBrainTapped() {
+        pickerSavesToBrain = true
+        presentPhotoSourceSheet(title: "Lưu Ảnh vào Trí não Jarvis")
+    }
+
+    @objc private func saveFileToBrainTapped() {
+        pickerSavesToBrain = true
+        presentFilePicker()
+    }
+
+    @objc private func addMemoryFactTapped() {
+        let alert = UIAlertController(title: "Thêm ghi nhớ cho J.A.R.V.I.S.", message: "Ví dụ: Tôi tên Huy, học lớp 11A2, thích cà phê sữa đá", preferredStyle: .alert)
+        alert.addTextField { tf in
+            tf.placeholder = "Nhập thông tin về ngài"
+        }
+        alert.addAction(UIAlertAction(title: "Lưu", style: .default) { _ in
+            if let text = alert.textFields?.first?.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                _ = JarvisBrain.shared.addFact(text)
+                self.refreshBrainTable()
+            }
+        })
+        alert.addAction(UIAlertAction(title: "Huỷ", style: .cancel))
+        present(alert, animated: true)
+    }
+
+    private func promptTitleAndIngestImage(_ jpeg: Data, defaultTitle: String) {
+        let alert = UIAlertController(
+            title: "Đặt tên dữ liệu ảnh",
+            message: "Đặt tên dễ nhớ (ví dụ: Thời khóa biểu) để sau này chỉ cần hỏi Jarvis.",
+            preferredStyle: .alert
+        )
+        alert.addTextField { tf in
+            tf.text = defaultTitle
+            tf.placeholder = "Ví dụ: Thời khóa biểu"
+        }
+        alert.addAction(UIAlertAction(title: "Phân tích & Lưu", style: .default) { _ in
+            let title = (alert.textFields?.first?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let finalTitle = title.isEmpty ? defaultTitle : title
+            self.setBusy(true, status: "Đang trích xuất nội dung '\(finalTitle)'...")
+            DispatchQueue.global(qos: .userInitiated).async {
+                let outcome = SiriPlusEngine.ingestImageToBrain(title: finalTitle, imageData: jpeg)
+                DispatchQueue.main.async {
+                    self.setBusy(false, status: self.idleStatusText())
+                    self.refreshBrainTable()
+                    self.appendLog(sender: "J.A.R.V.I.S.", text: outcome.message, isUser: false)
+                    if PreferenceManager.shared.preferences.vietnameseVoice {
+                        VietnameseSpeaker.shared.speak(outcome.message)
+                    }
+                }
+            }
+        })
+        alert.addAction(UIAlertAction(title: "Huỷ", style: .cancel))
+        present(alert, animated: true)
+    }
+
+    // MARK: - Keyboard Handling
 
     private func setupKeyboardObservers() {
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillShow(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
@@ -369,35 +875,35 @@ private final class SiriPlusOverlayHostController: UIViewController, UITextField
     @objc private func keyboardWillShow(_ note: Notification) {
         guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
         let safeBottom = view.safeAreaInsets.bottom
-        cardBottomConstraint?.constant = -(frame.height - safeBottom + 8)
-        UIView.animate(withDuration: 0.25) {
+        hudBottomConstraint?.constant = -(frame.height - safeBottom + 8)
+        UIView.animate(withDuration: 0.24) {
             self.view.layoutIfNeeded()
         }
     }
 
     @objc private func keyboardWillHide(_ note: Notification) {
-        cardBottomConstraint?.constant = -16
-        UIView.animate(withDuration: 0.25) {
+        hudBottomConstraint?.constant = -16
+        UIView.animate(withDuration: 0.24) {
             self.view.layoutIfNeeded()
         }
     }
 
-    // MARK: - Present / Dismiss
+    // MARK: - Present / Dismiss HUD
 
     func showPanel() {
-        let model = PreferenceManager.shared.preferences.getModel()
-        titleLabel.text = "SiriPlus AI • \(model)"
+        statusLabel.text = idleStatusText()
         ownerWindow?.isPanelPresented = true
         ownerWindow?.makeKeyAndVisible()
-        orbButton.isHidden = true
+        orbContainer.isHidden = true
         backdropView.isHidden = false
-        cardView.isHidden = false
-        cardView.alpha = 0
-        cardView.transform = CGAffineTransform(translationX: 0, y: 30)
-        UIView.animate(withDuration: 0.22) {
-            self.cardView.alpha = 1
-            self.cardView.transform = .identity
+        hudContainer.isHidden = false
+        hudContainer.alpha = 0
+        hudContainer.transform = CGAffineTransform(translationX: 0, y: 20)
+        UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut]) {
+            self.hudContainer.alpha = 1
+            self.hudContainer.transform = .identity
         }
+        refreshBrainTable()
     }
 
     @objc func hidePanel() {
@@ -405,19 +911,19 @@ private final class SiriPlusOverlayHostController: UIViewController, UITextField
         if isRecording {
             cancelRecording()
         }
-        UIView.animate(withDuration: 0.18, animations: {
-            self.cardView.alpha = 0
-            self.cardView.transform = CGAffineTransform(translationX: 0, y: 30)
+        UIView.animate(withDuration: 0.16, animations: {
+            self.hudContainer.alpha = 0
+            self.hudContainer.transform = CGAffineTransform(translationX: 0, y: 20)
         }) { _ in
             self.backdropView.isHidden = true
-            self.cardView.isHidden = true
+            self.hudContainer.isHidden = true
             self.ownerWindow?.isPanelPresented = false
             let prefs = PreferenceManager.shared.preferences
-            self.orbButton.isHidden = !(prefs.tweakEnabled && prefs.showFloatingButton)
+            self.orbContainer.isHidden = !(prefs.tweakEnabled && prefs.showFloatingButton)
         }
     }
 
-    // MARK: - Text, Photo & File Actions
+    // MARK: - Chat Submission, Photo & File Pickers
 
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
         sendTextTapped()
@@ -425,12 +931,15 @@ private final class SiriPlusOverlayHostController: UIViewController, UITextField
     }
 
     @objc private func sendTextTapped() {
-        guard !isBusy else { return }
         let text = (inputField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || attachedImageData != nil || attachedFile != nil else { return }
-
         inputField.text = ""
         view.endEditing(true)
+        runPromptFromUI(text)
+    }
+
+    private func runPromptFromUI(_ text: String) {
+        guard !isBusy else { return }
         VietnameseSpeaker.shared.stop()
 
         let img = attachedImageData
@@ -439,14 +948,11 @@ private final class SiriPlusOverlayHostController: UIViewController, UITextField
         clearAttachments()
 
         var displayPrompt = text
-        if let imgName = imgName {
-            displayPrompt = "[📷 \(imgName)] " + displayPrompt
-        }
-        if let file = file {
-            displayPrompt = "[📄 \(file.name)] " + displayPrompt
-        }
-        appendLog(sender: "Bạn", text: displayPrompt.trimmingCharacters(in: .whitespaces), isUser: true)
-        setBusy(true, status: "Đang hỏi AI...")
+        if let imgName = imgName { displayPrompt = "[Ảnh: \(imgName)] " + displayPrompt }
+        if let file = file { displayPrompt = "[Tệp: \(file.name)] " + displayPrompt }
+
+        appendLog(sender: "Ngài", text: displayPrompt.trimmingCharacters(in: .whitespaces), isUser: true)
+        setBusy(true, status: "J.A.R.V.I.S. đang xử lý...")
 
         DispatchQueue.global(qos: .userInitiated).async {
             let reply = SiriPlusEngine.runTextPrompt(text, imageData: img, fileAttachment: file)
@@ -456,8 +962,18 @@ private final class SiriPlusOverlayHostController: UIViewController, UITextField
         }
     }
 
-    @objc private func pickPhotoTapped() {
-        let sheet = UIAlertController(title: "Chọn ảnh gửi AI", message: nil, preferredStyle: .actionSheet)
+    @objc private func attachPhotoTapped() {
+        pickerSavesToBrain = false
+        presentPhotoSourceSheet(title: "Đính kèm Ảnh")
+    }
+
+    @objc private func attachFileTapped() {
+        pickerSavesToBrain = false
+        presentFilePicker()
+    }
+
+    private func presentPhotoSourceSheet(title: String) {
+        let sheet = UIAlertController(title: title, message: nil, preferredStyle: .actionSheet)
         sheet.addAction(UIAlertAction(title: "Chọn từ Thư viện ảnh", style: .default) { _ in
             var config = PHPickerConfiguration()
             config.filter = .images
@@ -471,23 +987,35 @@ private final class SiriPlusOverlayHostController: UIViewController, UITextField
             DispatchQueue.global(qos: .userInitiated).async {
                 let latest = SiriPlusFunctions.latestPhotoJPEGData()
                 DispatchQueue.main.async {
-                    self.setBusy(false, status: "Sẵn sàng")
-                    if let latest = latest {
+                    self.setBusy(false, status: self.idleStatusText())
+                    guard let latest = latest else {
+                        self.appendLog(sender: "J.A.R.V.I.S.", text: "Không tìm thấy ảnh mới nhất trong thư viện máy.", isUser: false)
+                        return
+                    }
+                    if self.pickerSavesToBrain {
+                        self.promptTitleAndIngestImage(latest.data, defaultTitle: "Thời khóa biểu")
+                    } else {
                         self.attachedImageData = latest.data
                         self.attachedImageName = latest.filename
                         self.updateAttachmentBanner()
-                    } else {
-                        self.appendLog(sender: "SiriPlus", text: "Không tìm thấy ảnh mới nhất trong /var/mobile/Media/DCIM.", isUser: false)
                     }
                 }
             }
         })
         sheet.addAction(UIAlertAction(title: "Huỷ", style: .cancel))
         if let pop = sheet.popoverPresentationController {
-            pop.sourceView = cardView
-            pop.sourceRect = CGRect(x: cardView.bounds.midX, y: cardView.bounds.maxY - 40, width: 1, height: 1)
+            pop.sourceView = hudContainer
+            pop.sourceRect = CGRect(x: hudContainer.bounds.midX, y: hudContainer.bounds.maxY - 40, width: 1, height: 1)
         }
         present(sheet, animated: true)
+    }
+
+    private func presentFilePicker() {
+        let types: [UTType] = [.pdf, .plainText, .text, .json, .commaSeparatedText, .data, .item]
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+        picker.delegate = self
+        picker.allowsMultipleSelection = false
+        present(picker, animated: true)
     }
 
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
@@ -506,45 +1034,55 @@ private final class SiriPlusOverlayHostController: UIViewController, UITextField
                     return
                 }
                 DispatchQueue.main.async {
-                    self.attachedImageData = jpeg
-                    self.attachedImageName = "Ảnh đã chọn (\(jpeg.count / 1024) KB)"
-                    self.updateAttachmentBanner()
-                    self.setBusy(false, status: "Đã đính kèm ảnh • Nhập hoặc nhấn 🎙️ để hỏi")
+                    self.setBusy(false, status: self.idleStatusText())
+                    if self.pickerSavesToBrain {
+                        self.promptTitleAndIngestImage(jpeg, defaultTitle: "Thời khóa biểu")
+                    } else {
+                        self.attachedImageData = jpeg
+                        self.attachedImageName = "Ảnh (\(jpeg.count / 1024) KB)"
+                        self.updateAttachmentBanner()
+                    }
                 }
             }
         }
     }
 
-    @objc private func pickFileTapped() {
-        let types: [UTType] = [.pdf, .plainText, .text, .json, .commaSeparatedText, .data, .item]
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
-        picker.delegate = self
-        picker.allowsMultipleSelection = false
-        present(picker, animated: true)
-    }
-
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         guard let url = urls.first else { return }
-        setBusy(true, status: "Đang đọc tệp \(url.lastPathComponent)...")
+        let fname = url.lastPathComponent
+        setBusy(true, status: "Đang đọc tệp \(fname)...")
         DispatchQueue.global(qos: .userInitiated).async {
             let ext = url.pathExtension.lowercased()
             if ["jpg", "jpeg", "png", "heic", "webp"].contains(ext),
                let img = UIImage(contentsOfFile: url.path),
                let jpeg = SiriPlusFunctions.prepareImageJPEG(img) {
                 DispatchQueue.main.async {
-                    self.attachedImageData = jpeg
-                    self.attachedImageName = url.lastPathComponent
-                    self.updateAttachmentBanner()
-                    self.setBusy(false, status: "Đã đính kèm ảnh • Nhập hoặc nhấn 🎙️ để hỏi")
+                    self.setBusy(false, status: self.idleStatusText())
+                    if self.pickerSavesToBrain {
+                        self.promptTitleAndIngestImage(jpeg, defaultTitle: url.deletingPathExtension().lastPathComponent)
+                    } else {
+                        self.attachedImageData = jpeg
+                        self.attachedImageName = fname
+                        self.updateAttachmentBanner()
+                    }
                 }
                 return
             }
 
             let text = SiriPlusFunctions.readFileContent(at: url)
             DispatchQueue.main.async {
-                self.attachedFile = (url.lastPathComponent, text)
-                self.updateAttachmentBanner()
-                self.setBusy(false, status: "Đã đọc tệp \(url.lastPathComponent) • Nhập hoặc nhấn 🎙️")
+                self.setBusy(false, status: self.idleStatusText())
+                if self.pickerSavesToBrain {
+                    let outcome = SiriPlusEngine.ingestFileToBrain(title: fname, content: text)
+                    self.refreshBrainTable()
+                    self.appendLog(sender: "J.A.R.V.I.S.", text: outcome.message, isUser: false)
+                    if PreferenceManager.shared.preferences.vietnameseVoice {
+                        VietnameseSpeaker.shared.speak(outcome.message)
+                    }
+                } else {
+                    self.attachedFile = (fname, text)
+                    self.updateAttachmentBanner()
+                }
             }
         }
     }
@@ -558,8 +1096,8 @@ private final class SiriPlusOverlayHostController: UIViewController, UITextField
 
     private func updateAttachmentBanner() {
         var tags: [String] = []
-        if let imgName = attachedImageName { tags.append("📷 \(imgName)") }
-        if let file = attachedFile { tags.append("📄 \(file.name)") }
+        if let imgName = attachedImageName { tags.append("Ảnh: \(imgName)") }
+        if let file = attachedFile { tags.append("Tệp: \(file.name)") }
         if tags.isEmpty {
             attachmentBar.isHidden = true
             attachmentLabel.text = ""
@@ -569,7 +1107,7 @@ private final class SiriPlusOverlayHostController: UIViewController, UITextField
         }
     }
 
-    // MARK: - Vietnamese Voice Recording (Gemini Audio / Groq Whisper)
+    // MARK: - Lossless 16kHz PCM WAV Vietnamese Voice Recording + Live Mic Metering
 
     @objc private func micTapped() {
         if isRecording {
@@ -584,40 +1122,57 @@ private final class SiriPlusOverlayHostController: UIViewController, UITextField
         VietnameseSpeaker.shared.stop()
         view.endEditing(true)
 
-        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("siriplus_voice.m4a")
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("jarvis_voice.wav")
         try? FileManager.default.removeItem(at: tempURL)
 
         do {
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
+            try session.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .allowBluetooth])
             try session.setActive(true, options: [])
 
+            // Uncompressed 16kHz 16-bit mono PCM WAV gives highest Vietnamese accuracy on Gemini Audio & Groq Whisper
             let settings: [String: Any] = [
-                AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
-                AVSampleRateKey: 16000,
+                AVFormatIDKey: Int(kAudioFormatLinearPCM),
+                AVSampleRateKey: 16000.0,
                 AVNumberOfChannelsKey: 1,
-                AVEncoderAudioQualityKey: AVAudioQuality.medium.rawValue
+                AVLinearPCMBitDepthKey: 16,
+                AVLinearPCMIsBigEndianKey: false,
+                AVLinearPCMIsFloatKey: false
             ]
             let recorder = try AVAudioRecorder(url: tempURL, settings: settings)
-            guard recorder.record() else {
-                statusLabel.text = "Không thể mở micro ghi âm."
+            recorder.isMeteringEnabled = true
+            guard recorder.prepareToRecord(), recorder.record() else {
+                statusLabel.text = "Không thể khởi động micro."
                 return
             }
 
             self.audioRecorder = recorder
             self.recordingURL = tempURL
             self.isRecording = true
-            self.recordingSeconds = 0
-            self.micButton.backgroundColor = .systemRed
-            self.micButton.setImage(UIImage(systemName: "stop.fill"), for: .normal)
-            self.statusLabel.text = "🔴 Đang nghe Tiếng Việt (0s)... Nhấn nút đỏ để gửi"
+            self.recordingStartTime = Date()
 
-            self.recordingTimer?.invalidate()
-            self.recordingTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-                guard let self = self, self.isRecording else { return }
-                self.recordingSeconds += 1
-                self.statusLabel.text = "🔴 Đang nghe Tiếng Việt (\(self.recordingSeconds)s)... Nhấn nút đỏ để gửi"
-                if self.recordingSeconds >= 45 {
+            self.micButton.backgroundColor = recordRed
+            self.micButton.tintColor = .white
+            self.micButton.setImage(UIImage(systemName: "stop.fill"), for: .normal)
+            self.floatingReactor.setState(.listening)
+            self.headerReactor.setState(.listening)
+            self.statusLabel.text = "Đang nghe Tiếng Việt 0:00 — chạm để gửi"
+
+            self.recordingMeterTimer?.invalidate()
+            self.recordingMeterTimer = Timer.scheduledTimer(withTimeInterval: 0.06, repeats: true) { [weak self] _ in
+                guard let self = self, self.isRecording, let rec = self.audioRecorder else { return }
+                rec.updateMeters()
+                let db = rec.averagePower(forChannel: 0) // -160 ... 0 dB
+                let linear = max(0.0, min(1.0, (db + 50.0) / 45.0))
+                self.floatingReactor.updateAudioLevel(linear)
+                self.headerReactor.updateAudioLevel(linear)
+                self.waveformView.update(level: linear, active: true, color: self.listenAmber)
+
+                let elapsed = Int(Date().timeIntervalSince(self.recordingStartTime ?? Date()))
+                let mins = elapsed / 60
+                let secs = elapsed % 60
+                self.statusLabel.text = String(format: "Đang nghe Tiếng Việt %d:%02d — chạm để gửi", mins, secs)
+                if elapsed >= 45 {
                     self.stopAndSendRecording()
                 }
             }
@@ -627,13 +1182,17 @@ private final class SiriPlusOverlayHostController: UIViewController, UITextField
     }
 
     private func cancelRecording() {
-        recordingTimer?.invalidate()
-        recordingTimer = nil
+        recordingMeterTimer?.invalidate()
+        recordingMeterTimer = nil
         audioRecorder?.stop()
         audioRecorder = nil
         isRecording = false
-        micButton.backgroundColor = .systemBlue
+        micButton.backgroundColor = arcCyan
+        micButton.tintColor = bgChassis
         micButton.setImage(UIImage(systemName: "mic.fill"), for: .normal)
+        floatingReactor.setState(.idle)
+        headerReactor.setState(.idle)
+        waveformView.update(level: 0.0, active: false, color: arcCyan)
     }
 
     private func stopAndSendRecording() {
@@ -643,8 +1202,8 @@ private final class SiriPlusOverlayHostController: UIViewController, UITextField
 
         guard let url = fileURL,
               let audioData = try? Data(contentsOf: url),
-              audioData.count > 1000 else {
-            statusLabel.text = "Đoạn ghi âm quá ngắn, hãy nói lại nhé."
+              audioData.count > 4000 else {
+            statusLabel.text = "Đoạn ghi âm quá ngắn, vui lòng nói lại."
             return
         }
 
@@ -652,14 +1211,14 @@ private final class SiriPlusOverlayHostController: UIViewController, UITextField
         let file = attachedFile
         clearAttachments()
 
-        setBusy(true, status: "Đang nhận diện giọng Tiếng Việt & hỏi AI...")
+        setBusy(true, status: "Đang phân tích giọng Tiếng Việt...")
         DispatchQueue.global(qos: .userInitiated).async {
             let outcome = SiriPlusEngine.runVietnameseVoice(audioData: audioData, imageData: img, fileAttachment: file)
             DispatchQueue.main.async {
                 if let transcript = outcome.transcript {
-                    self.appendLog(sender: "Bạn (🎙️)", text: transcript, isUser: true)
+                    self.appendLog(sender: "Ngài", text: transcript, isUser: true)
                 } else {
-                    self.appendLog(sender: "Bạn (🎙️)", text: "[Tin nhắn thoại Tiếng Việt]", isUser: true)
+                    self.appendLog(sender: "Ngài", text: "[Lệnh thoại Tiếng Việt]", isUser: true)
                 }
                 self.finishAIResponse(outcome.reply)
             }
@@ -670,8 +1229,8 @@ private final class SiriPlusOverlayHostController: UIViewController, UITextField
 
     private func finishAIResponse(_ reply: String) {
         self.lastReplyText = reply
-        self.appendLog(sender: "SiriPlus", text: reply, isUser: false)
-        self.setBusy(false, status: "Sẵn sàng • Nhấn 🎙️ để nói Tiếng Việt")
+        self.appendLog(sender: "J.A.R.V.I.S.", text: reply, isUser: false)
+        self.setBusy(false, status: self.idleStatusText())
         if PreferenceManager.shared.preferences.vietnameseVoice {
             VietnameseSpeaker.shared.speak(reply)
         }
@@ -689,10 +1248,11 @@ private final class SiriPlusOverlayHostController: UIViewController, UITextField
         ChatGPTAPI.shared.resetChat()
         GeminiAPI.shared.resetChat()
         ManagedAPI.shared.resetChat()
+        JarvisBrain.shared.clearHistory()
         VietnameseSpeaker.shared.stop()
         transcriptLog.setAttributedString(NSAttributedString(string: ""))
         chatTextView.attributedText = transcriptLog
-        appendLog(sender: "SiriPlus", text: "Đã xóa lịch sử trò chuyện.", isUser: false)
+        appendLog(sender: "J.A.R.V.I.S.", text: "Thưa ngài, lịch sử trò chuyện đã được làm mới. Dữ liệu trong Trí não vẫn được giữ nguyên.", isUser: false)
     }
 
     private func setBusy(_ busy: Bool, status: String) {
@@ -700,6 +1260,28 @@ private final class SiriPlusOverlayHostController: UIViewController, UITextField
         statusLabel.text = status
         sendButton.isEnabled = !busy
         micButton.isEnabled = !busy
+        if busy {
+            floatingReactor.setState(.thinking)
+            headerReactor.setState(.thinking)
+        } else if !isRecording && !VietnameseSpeaker.shared.isCurrentlySpeaking {
+            floatingReactor.setState(.idle)
+            headerReactor.setState(.idle)
+        }
+    }
+
+    private func loadPersistedConversationPreview() {
+        let saved = JarvisBrain.shared.history.suffix(6)
+        if saved.isEmpty {
+            appendLog(
+                sender: "J.A.R.V.I.S.",
+                text: "Thưa ngài, hệ thống J.A.R.V.I.S. đã sẵn sàng. Ngài có thể nhấn nút micro để nói Tiếng Việt, gửi ảnh/tệp vào mục Trí não, hỏi thời tiết hoặc yêu cầu mở ứng dụng.",
+                isUser: false
+            )
+        } else {
+            for turn in saved {
+                appendLog(sender: turn.role == "user" ? "Ngài" : "J.A.R.V.I.S.", text: turn.text, isUser: turn.role == "user")
+            }
+        }
     }
 
     private func appendLog(sender: String, text: String, isUser: Bool) {
@@ -707,14 +1289,14 @@ private final class SiriPlusOverlayHostController: UIViewController, UITextField
             transcriptLog.append(NSAttributedString(string: "\n\n"))
         }
         let senderAttr: [NSAttributedString.Key: Any] = [
-            .font: UIFont.boldSystemFont(ofSize: 14),
-            .foregroundColor: isUser ? UIColor.systemBlue : UIColor.systemGreen
+            .font: UIFont.systemFont(ofSize: 12, weight: .semibold),
+            .foregroundColor: isUser ? textSecondary : arcCyan
         ]
         let bodyAttr: [NSAttributedString.Key: Any] = [
-            .font: UIFont.systemFont(ofSize: 15),
-            .foregroundColor: UIColor.label
+            .font: UIFont.systemFont(ofSize: 14, weight: .regular),
+            .foregroundColor: textPrimary
         ]
-        transcriptLog.append(NSAttributedString(string: "\(sender): ", attributes: senderAttr))
+        transcriptLog.append(NSAttributedString(string: "\(sender)\n", attributes: senderAttr))
         transcriptLog.append(NSAttributedString(string: text, attributes: bodyAttr))
         chatTextView.attributedText = transcriptLog
 

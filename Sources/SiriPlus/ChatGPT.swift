@@ -60,8 +60,8 @@ final class ChatGPTAPI {
         )
     }
 
-    // Free Vietnamese Whisper STT on Groq (whisper-large-v3-turbo) or OpenAI (whisper-1)
-    func transcribeAudio(audioData: Data, filename: String = "voice.m4a", mimeType: String = "audio/mp4") throws -> String {
+    // Free Vietnamese Whisper STT on Groq (whisper-large-v3-turbo) or OpenAI (whisper-1) with Vietnamese vocabulary prompt
+    func transcribeAudio(audioData: Data, filename: String = "voice.wav", mimeType: String = "audio/wav") throws -> String {
         let settings = PreferenceManager.shared.preferences
         let endpoint: String
         let model: String
@@ -98,6 +98,8 @@ final class ChatGPTAPI {
 
         appendField(name: "model", value: model)
         appendField(name: "language", value: "vi")
+        appendField(name: "temperature", value: "0")
+        appendField(name: "prompt", value: "Hey Jarvis, Jarvis, nhiệt độ hiện tại, thời tiết, thời khóa biểu ngày mai, mở YouTube, Zalo, Facebook, Safari, đọc ảnh, phân tích file PDF, ghi nhớ thông tin tiếng Việt.")
         appendField(name: "response_format", value: "json")
 
         body.append("--\(boundary)\r\n".data(using: .utf8)!)

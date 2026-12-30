@@ -22,6 +22,9 @@ struct SPFunctionView: View {
                     .modifier(SPElementStyle())
                 }
 
+                SPFunctionToggleView(iconName: "cloud.sun", title: "Thời tiết & Nhiệt độ hiện tại", bindTo: $preferences.weatherAllowed)
+                SPFunctionToggleView(iconName: "magnifyingglass", title: "Tra cứu kiến thức trực tuyến", bindTo: $preferences.webSearchAllowed)
+                SPFunctionToggleView(iconName: "tray.full", title: "Trí nhớ & Kho Ảnh/Tệp Jarvis", bindTo: $preferences.brainMemoryAllowed)
                 SPFunctionToggleView(iconName: "app.badge", title: "Mở ứng dụng (Open Apps)", bindTo: $preferences.openAppAllowed)
                 SPFunctionToggleView(iconName: "photo", title: "Đọc ảnh mới nhất (Photos Vision)", bindTo: $preferences.readPhotosAllowed)
                 SPFunctionToggleView(iconName: "doc.text", title: "Đọc & tìm tệp PDF/TXT (Files)", bindTo: $preferences.readFilesAllowed)

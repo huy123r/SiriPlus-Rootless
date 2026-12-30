@@ -19,8 +19,9 @@ final class SiriPlus: Tweak {
                 ChatGPTAPI.shared.resetChat()
                 GeminiAPI.shared.resetChat()
                 ManagedAPI.shared.resetChat()
+                JarvisBrain.shared.clearHistory()
                 VietnameseSpeaker.shared.stop()
-                NSLog("[SiriPlus] chat reset")
+                NSLog("[SiriPlus] Jarvis chat reset")
             },
             "com.uckermark.siriplus/reset" as CFString,
             nil,
@@ -54,14 +55,12 @@ final class SiriPlus: Tweak {
             .deliverImmediately
         )
 
-        // Install the floating Vietnamese Assistant overlay inside SpringBoard only
         if Bundle.main.bundleIdentifier == "com.apple.springboard" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
                 SiriPlusOverlayManager.shared.installIfNeeded()
             }
         }
 
-        // Retain observer target for process lifetime so Darwin callbacks stay registered
         SiriPlus.activeInstance = self
     }
 
@@ -73,18 +72,19 @@ final class SiriPlus: Tweak {
     }
 }
 
-// MARK: - Shared AI + Tool Execution Engine (Used by both Siri Hook & Vietnamese Assistant Panel)
+// MARK: - Shared J.A.R.V.I.S. AI + Memory + Tool Execution Engine
 
 enum SiriPlusEngine {
 
     static func runTextPrompt(_ prompt: String, imageData: Data? = nil, fileAttachment: (name: String, content: String)? = nil) -> String {
-        var finalPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stripped = stripWakeWord(from: prompt)
+        var finalPrompt = stripped
         if let file = fileAttachment {
             let fileHeader = "[Nội dung tệp đính kèm: \(file.name)]\n\(file.content)\n\n"
             if finalPrompt.isEmpty {
-                finalPrompt = fileHeader + "Hãy tóm tắt ngắn gọn nội dung chính của tệp trên bằng tiếng Việt."
+                finalPrompt = fileHeader + "Hãy phân tích và tóm tắt ngắn gọn các ý chính của tệp trên bằng tiếng Việt."
             } else {
-                finalPrompt = fileHeader + "Yêu cầu của người dùng: \(finalPrompt)"
+                finalPrompt = fileHeader + "Yêu cầu của ngài: \(finalPrompt)"
             }
         }
 
@@ -93,10 +93,16 @@ enum SiriPlusEngine {
             if let imageData = imageData {
                 result = try requestVisionCompletion(prompt: finalPrompt, imageData: imageData)
             } else {
-                guard !finalPrompt.isEmpty else { return "Chưa có nội dung câu hỏi." }
+                guard !finalPrompt.isEmpty else { return "Thưa ngài, tôi chưa nhận được nội dung câu hỏi." }
                 result = try requestTextCompletion(message: finalPrompt, role: "user", allowFunctions: true)
             }
-            return resolveCompletion(result, depth: 0)
+            let reply = resolveCompletion(result, depth: 0)
+            if PreferenceManager.shared.preferences.brainMemoryAllowed {
+                let userLabel = stripped.isEmpty ? (fileAttachment?.name ?? "[Ảnh]") : stripped
+                JarvisBrain.shared.appendHistory(role: "user", text: userLabel)
+                JarvisBrain.shared.appendHistory(role: "assistant", text: reply)
+            }
+            return reply
         } catch {
             let model = PreferenceManager.shared.preferences.getModel()
             return "\(model): \(error.localizedDescription)"
@@ -116,14 +122,20 @@ enum SiriPlusEngine {
                     prompt: promptHint,
                     imageData: imageData,
                     audioData: audioData,
+                    audioMimeType: "audio/wav",
                     allowFunctions: true
                 )
-                return (nil, resolveCompletion(result, depth: 0))
+                let reply = resolveCompletion(result, depth: 0)
+                if PreferenceManager.shared.preferences.brainMemoryAllowed {
+                    JarvisBrain.shared.appendHistory(role: "user", text: "[Lệnh thoại Tiếng Việt]")
+                    JarvisBrain.shared.appendHistory(role: "assistant", text: reply)
+                }
+                return (nil, reply)
             } else {
-                // Groq (whisper-large-v3-turbo) or OpenAI (whisper-1) transcribes Vietnamese accurately first
-                let transcript = try ChatGPTAPI.shared.transcribeAudio(audioData: audioData)
+                let rawTranscript = try ChatGPTAPI.shared.transcribeAudio(audioData: audioData, filename: "voice.wav", mimeType: "audio/wav")
+                let transcript = stripWakeWord(from: rawTranscript)
                 guard !transcript.isEmpty else {
-                    return (nil, "Không nghe rõ giọng nói, bạn vui lòng thử lại nhé.")
+                    return (nil, "Thưa ngài, tôi chưa nghe rõ lời nói. Ngài vui lòng thử lại.")
                 }
                 let reply = runTextPrompt(transcript, imageData: imageData, fileAttachment: fileAttachment)
                 return (transcript, reply)
@@ -131,6 +143,43 @@ enum SiriPlusEngine {
         } catch {
             return (nil, "\(activeBackend): \(error.localizedDescription)")
         }
+    }
+
+    // Extract structured Vietnamese text from an image (e.g., timetable/schedule) and save permanently into Jarvis Brain
+    static func ingestImageToBrain(title: String, imageData: Data) -> (item: JarvisBrainItem?, message: String) {
+        let extractPrompt = """
+        Hãy trích xuất TOÀN BỘ văn bản, bảng biểu, lịch học / thời khóa biểu (ghi rõ từng thứ trong tuần: Thứ Hai, Thứ Ba, Thứ Tư, Thứ Năm, Thứ Sáu, Thứ Bảy, Chủ Nhật, từng tiết/giờ và môn học nếu có) từ hình ảnh này thật chính xác và đầy đủ bằng tiếng Việt. Không bỏ sót thông tin.
+        """
+        do {
+            let vision = try requestVisionCompletion(prompt: extractPrompt, imageData: imageData)
+            let extracted = (vision.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !extracted.isEmpty else {
+                return (nil, "Không trích xuất được nội dung từ ảnh.")
+            }
+            let summary = String(extracted.replacingOccurrences(of: "\n", with: " ").prefix(140))
+            let saved = JarvisBrain.shared.saveKnowledgeItem(
+                title: title,
+                kind: "image",
+                summary: summary,
+                extractedContent: extracted,
+                rawImageData: imageData
+            )
+            return (saved, "Thưa ngài, tôi đã phân tích và lưu '\(saved.title)' vào Trí não Jarvis thành công.")
+        } catch {
+            return (nil, "Lỗi phân tích ảnh để lưu vào Trí não: \(error.localizedDescription)")
+        }
+    }
+
+    static func ingestFileToBrain(title: String, content: String) -> (item: JarvisBrainItem, message: String) {
+        let summary = String(content.replacingOccurrences(of: "\n", with: " ").prefix(140))
+        let saved = JarvisBrain.shared.saveKnowledgeItem(
+            title: title,
+            kind: "file",
+            summary: summary,
+            extractedContent: content,
+            rawImageData: nil
+        )
+        return (saved, "Thưa ngài, tôi đã lưu tài liệu '\(saved.title)' (\(content.count) ký tự) vào Trí não Jarvis.")
     }
 
     static func requestTextCompletion(message: String, role: String, allowFunctions: Bool) throws -> AICompletionResult {
@@ -162,79 +211,77 @@ enum SiriPlusEngine {
             if let text = result.text, !text.isEmpty {
                 return text
             }
-            return "Không nhận được phản hồi từ AI."
+            return "Thưa ngài, tôi chưa nhận được phản hồi từ hệ thống."
         }
 
         let args = result.functionArguments ?? [:]
         switch functionName {
-        case "send_mail":
-            guard let mail = args["mail"] as? String,
-                  let subject = args["subject"] as? String,
-                  let content = args["content"] as? String else {
-                return "Không trích xuất được thông tin email."
-            }
-            SiriPlusFunctions.sendMail(mail: mail, subject: subject, content: content)
-            return "Đang mở soạn thư tới \(mail)."
-
-        case "sys_info":
-            let info = SiriPlusFunctions.getSystemInfo()
+        case "get_weather":
+            let city = args["city"] as? String
+            let weatherData = SiriPlusFunctions.getWeather(city: city)
             do {
-                let followUp = try requestTextCompletion(message: info, role: "user", allowFunctions: false)
-                return followUp.text ?? info
+                let followUp = try requestTextCompletion(message: "[Dữ liệu thời tiết thực tế]\n\(weatherData)\nHãy báo cáo lại ngắn gọn, tự nhiên cho ngài.", role: "user", allowFunctions: false)
+                return followUp.text ?? weatherData
             } catch {
-                return info
+                return weatherData
             }
 
-        case "add_calendar":
-            guard let title = args["title"] as? String,
-                  let startStr = args["start"] as? String,
-                  let endStr = args["end"] as? String else {
-                return "Không trích xuất được thông tin sự kiện lịch."
+        case "web_search":
+            guard let query = args["query"] as? String else {
+                return "Chưa xác định nội dung cần tìm kiếm."
             }
-            let formatter = DateFormatter()
-            formatter.dateFormat = "MM/dd/yy HH:mm"
-            guard let startDate = formatter.date(from: startStr),
-                  let endDate = formatter.date(from: endStr) else {
-                return "Định dạng ngày giờ không hợp lệ (\(startStr) - \(endStr))."
-            }
+            let searchData = SiriPlusFunctions.webSearch(query: query)
             do {
-                try SiriPlusFunctions.addCalendarEntry(title: title, startDate: startDate, endDate: endDate)
-                return "Đã thêm sự kiện '\(title)' vào lịch."
+                let followUp = try requestTextCompletion(message: "[Kết quả tra cứu]\n\(searchData)\nHãy tổng hợp câu trả lời ngắn gọn, chính xác bằng tiếng Việt.", role: "user", allowFunctions: false)
+                return followUp.text ?? searchData
             } catch {
-                return error.localizedDescription
+                return searchData
             }
 
-        case "get_contacts":
-            guard let name = args["name"] as? String else {
-                return "Không trích xuất được tên liên hệ."
+        case "remember_fact":
+            guard let fact = args["fact"] as? String else {
+                return "Không trích xuất được thông tin cần ghi nhớ."
             }
-            let contactsInfo = SiriPlusFunctions.getContacts(name: name)
+            return JarvisBrain.shared.addFact(fact)
+
+        case "forget_fact":
+            guard let keyword = args["keyword"] as? String else {
+                return "Chưa xác định thông tin cần xóa."
+            }
+            return JarvisBrain.shared.forgetFact(matching: keyword)
+
+        case "list_brain_items":
+            let list = JarvisBrain.shared.listItemsSummary()
             do {
-                let next = try requestTextCompletion(message: contactsInfo, role: "user", allowFunctions: depth < 2)
-                return resolveCompletion(next, depth: depth + 1)
+                let followUp = try requestTextCompletion(message: "[Kho dữ liệu Trí não Jarvis]\n\(list)\nHãy báo cáo ngắn gọn cho ngài.", role: "user", allowFunctions: false)
+                return followUp.text ?? list
             } catch {
-                return contactsInfo
+                return list
             }
 
-        case "call":
-            guard let phone = args["phone"] as? String else {
-                return "Không trích xuất được số điện thoại."
+        case "read_brain_item":
+            let query = (args["query"] as? String) ?? ""
+            guard let item = JarvisBrain.shared.findItem(matching: query) else {
+                return "Thưa ngài, tôi không tìm thấy dữ liệu nào khớp với '\(query)' trong Trí não Jarvis. Ngài có thể mở mục Trí não để lưu ảnh hoặc tệp vào."
             }
-            SiriPlusFunctions.call(phone: phone)
-            return "Đang gọi tới \(phone)."
-
-        case "open_maps":
-            guard let destination = args["destination"] as? String else {
-                return "Không trích xuất được địa điểm."
+            let payload = "[Dữ liệu đã lưu trong Trí não Jarvis — \(item.title) (lưu lúc \(item.createdAt))]\n\(item.extractedContent)\nHãy trả lời chính xác yêu cầu của ngài dựa trên dữ liệu này."
+            do {
+                let followUp = try requestTextCompletion(message: payload, role: "user", allowFunctions: false)
+                return followUp.text ?? item.extractedContent
+            } catch {
+                return item.extractedContent
             }
-            SiriPlusFunctions.openMaps(destination: destination)
-            return "Đang mở Bản đồ tới \(destination)."
 
         case "open_app":
             guard let appName = args["app_name"] as? String else {
                 return "Không xác định được tên ứng dụng cần mở."
             }
-            return SiriPlusFunctions.openApp(named: appName).message
+            let outcome = SiriPlusFunctions.openApp(named: appName)
+            if outcome.opened {
+                // Smoothly collapse HUD card so the launched app is immediately unobstructed
+                SiriPlusOverlayManager.shared.dismissPanelIfOpen()
+            }
+            return outcome.message
 
         case "read_latest_photo":
             let question = (args["question"] as? String) ?? "Mô tả và đọc toàn bộ chữ trong bức ảnh mới nhất này bằng tiếng Việt."
@@ -243,7 +290,7 @@ enum SiriPlusEngine {
             }
             do {
                 let vision = try requestVisionCompletion(prompt: "Ảnh mới nhất (\(latest.filename)). \(question)", imageData: latest.data)
-                return vision.text ?? "Đã đọc ảnh nhưng AI không trả về văn bản."
+                return vision.text ?? "Đã đọc ảnh nhưng không có văn bản trả về."
             } catch {
                 return "Lỗi đọc ảnh: \(error.localizedDescription)"
             }
@@ -270,8 +317,71 @@ enum SiriPlusEngine {
                 return content
             }
 
+        case "send_mail":
+            guard let mail = args["mail"] as? String,
+                  let subject = args["subject"] as? String,
+                  let content = args["content"] as? String else {
+                return "Không trích xuất được thông tin email."
+            }
+            SiriPlusFunctions.sendMail(mail: mail, subject: subject, content: content)
+            return "Thưa ngài, đang mở soạn thư tới \(mail)."
+
+        case "sys_info":
+            let info = SiriPlusFunctions.getSystemInfo()
+            do {
+                let followUp = try requestTextCompletion(message: info, role: "user", allowFunctions: false)
+                return followUp.text ?? info
+            } catch {
+                return info
+            }
+
+        case "add_calendar":
+            guard let title = args["title"] as? String,
+                  let startStr = args["start"] as? String,
+                  let endStr = args["end"] as? String else {
+                return "Không trích xuất được thông tin sự kiện lịch."
+            }
+            let formatter = DateFormatter()
+            formatter.dateFormat = "MM/dd/yy HH:mm"
+            guard let startDate = formatter.date(from: startStr),
+                  let endDate = formatter.date(from: endStr) else {
+                return "Định dạng ngày giờ không hợp lệ (\(startStr) - \(endStr))."
+            }
+            do {
+                try SiriPlusFunctions.addCalendarEntry(title: title, startDate: startDate, endDate: endDate)
+                return "Thưa ngài, tôi đã thêm sự kiện '\(title)' vào lịch."
+            } catch {
+                return error.localizedDescription
+            }
+
+        case "get_contacts":
+            guard let name = args["name"] as? String else {
+                return "Không trích xuất được tên liên hệ."
+            }
+            let contactsInfo = SiriPlusFunctions.getContacts(name: name)
+            do {
+                let next = try requestTextCompletion(message: contactsInfo, role: "user", allowFunctions: depth < 2)
+                return resolveCompletion(next, depth: depth + 1)
+            } catch {
+                return contactsInfo
+            }
+
+        case "call":
+            guard let phone = args["phone"] as? String else {
+                return "Không trích xuất được số điện thoại."
+            }
+            SiriPlusFunctions.call(phone: phone)
+            return "Thưa ngài, đang thực hiện cuộc gọi tới \(phone)."
+
+        case "open_maps":
+            guard let destination = args["destination"] as? String else {
+                return "Không trích xuất được địa điểm."
+            }
+            SiriPlusFunctions.openMaps(destination: destination)
+            return "Thưa ngài, đang mở Bản đồ tới \(destination)."
+
         default:
-            return "Yêu cầu gọi công cụ không được hỗ trợ: \(functionName)"
+            return "Công cụ '\(functionName)' chưa được hỗ trợ."
         }
     }
 }
@@ -294,8 +404,9 @@ private func extractSpeechText(from speechRecognized: SASSpeechRecognized) -> St
     return combined.trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
-private func stripWakeWord(from text: String) -> String {
-    guard let regex = try? NSRegularExpression(pattern: "(?i)hey\\s+siri", options: []) else {
+func stripWakeWord(from text: String) -> String {
+    // Strip "Hey Siri", "Hey Jarvis", "Jarvis", "Ê Jarvis" cleanly from start of utterances
+    guard let regex = try? NSRegularExpression(pattern: "(?i)^\\s*(?:(?:hey|ê|này|ok)\\s+)?(?:siri|jarvis)[\\s,.:!?-]*", options: []) else {
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
     let range = NSRange(location: 0, length: text.utf16.count)
@@ -318,7 +429,7 @@ class AFConnectionHook: ClassHook<AFConnection> {
         DispatchQueue.global(qos: .userInitiated).async {
             let cleaned = stripWakeWord(from: extractedText)
             guard !cleaned.isEmpty else {
-                self.pushResponse(text: "Empty completion received")
+                self.pushResponse(text: "Thưa ngài, tôi đang lắng nghe.")
                 return
             }
             let reply = SiriPlusEngine.runTextPrompt(cleaned)
@@ -362,7 +473,6 @@ class AFConnectionHook: ClassHook<AFConnection> {
 
         let utterance = SAUIAssistantUtteranceView()
         utterance.text = text
-        // Single space prevents iOS 15 Siri from falling back to reading utterance.text in English!
         utterance.speakableText = useVietnameseVoice ? " " : text
         if useVietnameseVoice && utterance.responds(to: Selector(("setCanUseServerTTS:"))) {
             utterance.setValue(false, forKey: "canUseServerTTS")

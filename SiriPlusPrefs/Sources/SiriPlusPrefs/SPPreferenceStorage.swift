@@ -45,7 +45,7 @@ final class SPPreferenceStorage: ObservableObject {
     @Published(key: "tweakEnabled", registry: kSiriPlusPrefsRegistry) var tweakEnabled: Bool = true
     @Published(key: "apiKey", registry: kSiriPlusPrefsRegistry) var apiKey: String = ""
     @Published(key: "customInstructions", registry: kSiriPlusPrefsRegistry) var customInstructions: String = ""
-    @Published(key: "contextLength", registry: kSiriPlusPrefsRegistry) var contextLength: Double = 2048.0
+    @Published(key: "contextLength", registry: kSiriPlusPrefsRegistry) var contextLength: Double = 4096.0
     @Published(key: "temperature", registry: kSiriPlusPrefsRegistry) var temperature: Double = 0.7
     @Published(key: "selectedBackend", registry: kSiriPlusPrefsRegistry) var selectedBackend: String = "Advanced"
     @Published(key: "selectedAI", registry: kSiriPlusPrefsRegistry) var selectedAI: String = "Gemini"
@@ -58,16 +58,20 @@ final class SPPreferenceStorage: ObservableObject {
     @Published(key: "customBaseURL", registry: kSiriPlusPrefsRegistry) var customBaseURL: String = ""
     @Published(key: "customModel", registry: kSiriPlusPrefsRegistry) var customModel: String = ""
 
-    // Vietnamese voice, speed & floating assistant panel (v2.0)
+    // J.A.R.V.I.S. v3.0 persona, male Vietnamese voice & Arc Reactor HUD
     @Published(key: "vietnameseMode", registry: kSiriPlusPrefsRegistry) var vietnameseMode: Bool = true
     @Published(key: "vietnameseVoice", registry: kSiriPlusPrefsRegistry) var vietnameseVoice: Bool = true
-    @Published(key: "ttsEngine", registry: kSiriPlusPrefsRegistry) var ttsEngine: String = "Google"
-    @Published(key: "speechRate", registry: kSiriPlusPrefsRegistry) var speechRate: Double = 1.05
+    @Published(key: "jarvisPersona", registry: kSiriPlusPrefsRegistry) var jarvisPersona: Bool = true
+    @Published(key: "ttsEngine", registry: kSiriPlusPrefsRegistry) var ttsEngine: String = "JarvisDSP"
+    @Published(key: "geminiTTSVoice", registry: kSiriPlusPrefsRegistry) var geminiTTSVoice: String = "Charon"
+    @Published(key: "geminiTTSModel", registry: kSiriPlusPrefsRegistry) var geminiTTSModel: String = "gemini-2.5-flash-preview-tts"
+    @Published(key: "jarvisPitchCents", registry: kSiriPlusPrefsRegistry) var jarvisPitchCents: Double = -340.0
+    @Published(key: "speechRate", registry: kSiriPlusPrefsRegistry) var speechRate: Double = 1.02
     @Published(key: "showFloatingButton", registry: kSiriPlusPrefsRegistry) var showFloatingButton: Bool = true
 
-    // Device tool toggles (original + v2.0)
+    // Device & Brain tool toggles
     @Published(key: "sendMailAllowed", registry: kSiriPlusPrefsRegistry) var sendMailAllowed: Bool = false
-    @Published(key: "sysInfoAllowed", registry: kSiriPlusPrefsRegistry) var sysInfoAllowed: Bool = false
+    @Published(key: "sysInfoAllowed", registry: kSiriPlusPrefsRegistry) var sysInfoAllowed: Bool = true
     @Published(key: "calendarEntryAllowed", registry: kSiriPlusPrefsRegistry) var calendarEntryAllowed: Bool = false
     @Published(key: "accessContactsAllowed", registry: kSiriPlusPrefsRegistry) var accessContactsAllowed: Bool = false
     @Published(key: "phoneCallAllowed", registry: kSiriPlusPrefsRegistry) var phoneCallAllowed: Bool = false
@@ -75,6 +79,9 @@ final class SPPreferenceStorage: ObservableObject {
     @Published(key: "openAppAllowed", registry: kSiriPlusPrefsRegistry) var openAppAllowed: Bool = true
     @Published(key: "readPhotosAllowed", registry: kSiriPlusPrefsRegistry) var readPhotosAllowed: Bool = true
     @Published(key: "readFilesAllowed", registry: kSiriPlusPrefsRegistry) var readFilesAllowed: Bool = true
+    @Published(key: "weatherAllowed", registry: kSiriPlusPrefsRegistry) var weatherAllowed: Bool = true
+    @Published(key: "webSearchAllowed", registry: kSiriPlusPrefsRegistry) var webSearchAllowed: Bool = true
+    @Published(key: "brainMemoryAllowed", registry: kSiriPlusPrefsRegistry) var brainMemoryAllowed: Bool = true
 
     // UI onboarding flags (original keys)
     @Published(key: "functionAlertShown", registry: kSiriPlusPrefsRegistry) var functionAlertShown: Bool = false

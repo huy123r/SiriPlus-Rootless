@@ -26,7 +26,7 @@ final class GeminiAPI {
         imageData: Data? = nil,
         imageMimeType: String = "image/jpeg",
         audioData: Data? = nil,
-        audioMimeType: String = "audio/mp4",
+        audioMimeType: String = "audio/wav",
         allowFunctions: Bool = true
     ) throws -> AICompletionResult {
         var parts: [[String: Any]] = []
@@ -57,11 +57,11 @@ final class GeminiAPI {
         if !trimmedPrompt.isEmpty {
             effectivePrompt = trimmedPrompt
         } else if audioData != nil && imageData != nil {
-            effectivePrompt = "Nghe đoạn giọng nói tiếng Việt này và trả lời dựa trên hình ảnh đính kèm."
+            effectivePrompt = "Nghe thật kỹ giọng nói tiếng Việt trong tệp âm thanh và trả lời chính xác dựa trên hình ảnh đính kèm."
         } else if audioData != nil {
-            effectivePrompt = "Nghe kỹ đoạn âm thanh tiếng Việt này và thực hiện hoặc trả lời ngắn gọn, chính xác yêu cầu của người dùng bằng tiếng Việt."
+            effectivePrompt = "Nghe thật kỹ câu nói tiếng Việt của người dùng trong tệp âm thanh (bỏ qua từ gọi 'Hey Jarvis' hoặc 'Jarvis'). Nếu yêu cầu hỏi thời tiết/nhiệt độ, mở ứng dụng, tra thời khóa biểu/tệp trong Trí não hoặc ghi nhớ thông tin, hãy gọi đúng công cụ tương ứng ngay lập tức."
         } else {
-            effectivePrompt = "Hãy mô tả chi tiết và đọc toàn bộ nội dung chữ quan trọng trong hình ảnh này bằng tiếng Việt."
+            effectivePrompt = "Hãy phân tích và đọc toàn bộ nội dung chữ quan trọng trong hình ảnh này bằng tiếng Việt."
         }
 
         parts.append(["text": effectivePrompt])
