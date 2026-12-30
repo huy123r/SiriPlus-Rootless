@@ -39,12 +39,9 @@ final class ManagedAPI {
         let previousCount = chat.count
 
         if chat.isEmpty {
-            let formatter = DateFormatter()
-            formatter.dateFormat = "MM/dd/yy HH:mm"
-            let dateString = formatter.string(from: Date())
             chat.append([
                 "role": "user",
-                "parts": [["text": "Please always respond to me in a few sentences. Time (MM/dd/yy HH:mm): \(dateString). \(settings.customInstructions)"]]
+                "parts": [["text": settings.systemPrompt(includeDeviceTools: false)]]
             ])
             chat.append([
                 "role": "model",

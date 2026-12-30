@@ -58,6 +58,10 @@ final class SPPreferenceStorage: ObservableObject {
     @Published(key: "customBaseURL", registry: kSiriPlusPrefsRegistry) var customBaseURL: String = ""
     @Published(key: "customModel", registry: kSiriPlusPrefsRegistry) var customModel: String = ""
 
+    // Vietnamese defaults (v1.3)
+    @Published(key: "vietnameseMode", registry: kSiriPlusPrefsRegistry) var vietnameseMode: Bool = true
+    @Published(key: "vietnameseVoice", registry: kSiriPlusPrefsRegistry) var vietnameseVoice: Bool = true
+
     // Device tool toggles (original keys)
     @Published(key: "sendMailAllowed", registry: kSiriPlusPrefsRegistry) var sendMailAllowed: Bool = false
     @Published(key: "sysInfoAllowed", registry: kSiriPlusPrefsRegistry) var sysInfoAllowed: Bool = false

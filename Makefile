@@ -12,7 +12,7 @@ SiriPlus_FILES = $(shell find Sources/SiriPlus -name '*.swift') $(shell find Sou
 SiriPlus_SWIFTFLAGS = -ISources/SiriPlusC/include
 SiriPlus_CFLAGS = -fobjc-arc -ISources/SiriPlusC/include
 SiriPlus_LDFLAGS = -F$(THEOS)/lib/private-stubs -L$(THEOS)/lib/private-stubs
-SiriPlus_FRAMEWORKS = UIKit Foundation Contacts EventKit
+SiriPlus_FRAMEWORKS = UIKit Foundation AVFoundation Contacts EventKit
 SiriPlus_PRIVATE_FRAMEWORKS = AssistantServices SAObjects
 SiriPlus_LIBRARIES = MobileGestalt
 

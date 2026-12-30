@@ -101,6 +101,7 @@ class AFConnectionHook: ClassHook<AFConnection> {
             return
         }
 
+        VietnameseSpeaker.shared.stop()
         let extractedText = extractSpeechText(from: recognition)
         DispatchQueue.global(qos: .userInitiated).async {
             self.processPrompt(extractedText)
@@ -129,6 +130,7 @@ class AFConnectionHook: ClassHook<AFConnection> {
             return
         }
 
+        VietnameseSpeaker.shared.stop()
         DispatchQueue.global(qos: .userInitiated).async {
             self.processPrompt(text)
         }
@@ -289,9 +291,12 @@ class AFConnectionHook: ClassHook<AFConnection> {
 
     // orion:new
     func pushResponse(text: String) {
+        let useVietnameseVoice = PreferenceManager.shared.preferences.vietnameseVoice
+
         let utterance = SAUIAssistantUtteranceView()
         utterance.text = text
-        utterance.speakableText = text
+        // Silence Apple's English Siri TTS when Vietnamese AVSpeechSynthesizer is enabled
+        utterance.speakableText = useVietnameseVoice ? "" : text
 
         let addViews = SAUIAddViews()
         addViews.aceId = UUID().uuidString.lowercased()
@@ -303,6 +308,12 @@ class AFConnectionHook: ClassHook<AFConnection> {
         let emptyReply: @convention(block) () -> Void = {}
         DispatchQueue.main.async {
             self.orig._handleCommand(addViews, reply: emptyReply)
+            if useVietnameseVoice {
+                // Brief delay so Siri finishes releasing its recording audio session before Vietnamese TTS plays
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    VietnameseSpeaker.shared.speak(text)
+                }
+            }
         }
     }
 }

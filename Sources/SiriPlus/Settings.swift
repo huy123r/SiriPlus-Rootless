@@ -26,6 +26,10 @@ struct Settings {
     var customBaseURL: String = ""
     var customModel: String = ""
 
+    // Vietnamese defaults (v1.3)
+    var vietnameseMode: Bool = true
+    var vietnameseVoice: Bool = true
+
     // Device tool permissions (original keys)
     var sendMailAllowed: Bool = false
     var sysInfoAllowed: Bool = false
@@ -56,6 +60,8 @@ struct Settings {
         self.openRouterModel = Settings.nonEmpty(dictionary["openRouterModel"] as? String, fallback: "openrouter/free")
         self.customBaseURL = (dictionary["customBaseURL"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         self.customModel = (dictionary["customModel"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        self.vietnameseMode = dictionary["vietnameseMode"] as? Bool ?? true
+        self.vietnameseVoice = dictionary["vietnameseVoice"] as? Bool ?? true
 
         self.sendMailAllowed = dictionary["sendMailAllowed"] as? Bool ?? false
         self.sysInfoAllowed = dictionary["sysInfoAllowed"] as? Bool ?? false
@@ -63,6 +69,22 @@ struct Settings {
         self.accessContactsAllowed = dictionary["accessContactsAllowed"] as? Bool ?? false
         self.phoneCallAllowed = dictionary["phoneCallAllowed"] as? Bool ?? false
         self.openMapsAllowed = dictionary["openMapsAllowed"] as? Bool ?? false
+    }
+
+    func systemPrompt(includeDeviceTools: Bool = true) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "MM/dd/yy HH:mm"
+        let dateString = formatter.string(from: Date())
+        let extra = customInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
+        let suffix = extra.isEmpty ? "" : " \(extra)"
+
+        if vietnameseMode {
+            let toolNote = includeDeviceTools ? "Bạn có thể tương tác trực tiếp với thiết bị của người dùng. " : ""
+            return "Bạn là trợ lý AI SiriPlus. Luôn trả lời ngắn gọn, tự nhiên, rõ ràng bằng tiếng Việt (chỉ dùng ngôn ngữ khác nếu người dùng yêu cầu). Không dùng ký tự markdown như ** hay #. \(toolNote)Thời gian hiện tại (MM/dd/yy HH:mm): \(dateString).\(suffix)"
+        } else {
+            let toolNote = includeDeviceTools ? "You can directly interact with the users device. " : ""
+            return "You provide concise, brief, clear but short answers. \(toolNote)Time (MM/dd/yy HH:mm): \(dateString).\(suffix)"
+        }
     }
 
     private static func nonEmpty(_ value: String?, fallback: String) -> String {

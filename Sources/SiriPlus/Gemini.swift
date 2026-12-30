@@ -50,10 +50,7 @@ final class GeminiAPI {
             chat = Array(chat.suffix(1))
         }
 
-        let formatter = DateFormatter()
-        formatter.dateFormat = "MM/dd/yy HH:mm"
-        let dateString = formatter.string(from: Date())
-        let systemPrompt = "Please always respond to me in a few sentences. You can directly interact with my device. Time (MM/dd/yy HH:mm): \(dateString). \(settings.customInstructions)"
+        let systemPrompt = settings.systemPrompt(includeDeviceTools: true)
 
         var body: [String: Any] = [
             "systemInstruction": [

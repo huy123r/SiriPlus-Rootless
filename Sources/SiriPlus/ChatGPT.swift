@@ -41,11 +41,7 @@ final class ChatGPTAPI {
         let normalizedRole = (role == "assistant") ? "assistant" : "user"
         chat.append(["role": normalizedRole, "content": message])
 
-        let formatter = DateFormatter()
-        formatter.dateFormat = "MM/dd/yy HH:mm"
-        let dateString = formatter.string(from: Date())
-
-        let systemPrompt = "You provide concise, brief, clear but short answers. You can directly interact with the users device. Time (MM/dd/yy HH:mm): \(dateString). \(settings.customInstructions)"
+        let systemPrompt = settings.systemPrompt(includeDeviceTools: true)
         var messages: [[String: Any]] = [
             ["role": "system", "content": systemPrompt]
         ]

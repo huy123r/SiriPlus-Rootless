@@ -1,6 +1,6 @@
 Package: vn.bvn.siriplus
 Name: SiriPlus (Rootless)
-Version: 1.2
+Version: 1.3
 Architecture: iphoneos-arm64
 Description: Thay thế Siri bằng AI miễn phí (Gemini, Groq, OpenRouter, ChatGPT, Custom OpenAI-compatible)
  - Replace Siri with free-tier AI models (Gemini, Groq, OpenRouter, ChatGPT, Custom OpenAI-compatible)

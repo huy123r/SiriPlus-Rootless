@@ -40,6 +40,27 @@ struct SPRootView: View {
                     }
                 }
 
+                // Vietnamese Reply & Voice Toggles (v1.3)
+                SPToggleView(isOn: $preferences.vietnameseMode) {
+                    HStack {
+                        Image(systemName: "globe")
+                        Text("Trả lời bằng Tiếng Việt")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Image(systemName: preferences.vietnameseMode ? "checkmark.circle" : "xmark.circle")
+                            .foregroundColor(preferences.vietnameseMode ? .green : .red)
+                    }
+                }
+
+                SPToggleView(isOn: $preferences.vietnameseVoice) {
+                    HStack {
+                        Image(systemName: "speaker.wave.2")
+                        Text("Đọc giọng Tiếng Việt (Linh)")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Image(systemName: preferences.vietnameseVoice ? "checkmark.circle" : "xmark.circle")
+                            .foregroundColor(preferences.vietnameseVoice ? .green : .red)
+                    }
+                }
+
                 // Backend & Provider Selection Card
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
