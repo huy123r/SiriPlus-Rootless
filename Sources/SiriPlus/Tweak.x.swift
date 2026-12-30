@@ -85,6 +85,29 @@ final class SiriPlus: Tweak {
             .deliverImmediately
         )
 
+        CFNotificationCenterAddObserver(
+            center,
+            observer,
+            { _, _, _, _, _ in
+                guard Bundle.main.bundleIdentifier == "com.apple.springboard" else { return }
+                DispatchQueue.main.async {
+                    PreferenceManager.shared.updatePreferences()
+                    let prefs = PreferenceManager.shared.preferences
+                    guard prefs.tweakEnabled && prefs.heySiriVietnameseBridge else { return }
+                    ObjCBridge.dismissAppleSiriIfPresented()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+                        SiriPlusOverlayManager.shared.startHandsFreeVietnameseListening(
+                            autoStopOnSilence: true,
+                            sourceLabel: "Hey Siri"
+                        )
+                    }
+                }
+            },
+            "com.uckermark.siriplus/hey_siri_listen" as CFString,
+            nil,
+            .deliverImmediately
+        )
+
         if Bundle.main.bundleIdentifier == "com.apple.springboard" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
                 SiriPlusOverlayManager.shared.installIfNeeded()
@@ -534,9 +557,103 @@ func stripWakeWord(from text: String) -> String {
     return stripped.trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
-// MARK: - Classic Apple Siri Hook
+// MARK: - Hey Siri -> Vietnamese Bridge Debouncer
+
+private final class HeySiriBridgeCoordinator {
+    static let shared = HeySiriBridgeCoordinator()
+    private let lock = NSLock()
+    private var lastTriggerTime: TimeInterval = 0
+
+    func tryClaimHandoff() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        let now = Date().timeIntervalSince1970
+        if now - lastTriggerTime < 2.8 {
+            return false
+        }
+        lastTriggerTime = now
+        return true
+    }
+
+    func postSpringBoardListenNotification(delay: TimeInterval) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            CFNotificationCenterPostNotification(
+                CFNotificationCenterGetDarwinNotifyCenter(),
+                CFNotificationName("com.uckermark.siriplus/hey_siri_listen" as CFString),
+                nil,
+                nil,
+                true
+            )
+        }
+    }
+}
+
+// MARK: - Classic Apple Siri Hook + iOS 15 "Hey Siri" Vietnamese Bridge
 
 class AFConnectionHook: ClassHook<AFConnection> {
+
+    func startSpeechRequest(withOptions options: Any?) {
+        PreferenceManager.shared.updatePreferences()
+        let prefs = PreferenceManager.shared.preferences
+        guard prefs.tweakEnabled && prefs.heySiriVietnameseBridge && prefs.vietnameseMode else {
+            orig.startSpeechRequest(withOptions: options)
+            return
+        }
+        handoffHeySiriToVietnamese(delay: 0.30)
+    }
+
+    func startRequest(withInfo info: Any?) {
+        PreferenceManager.shared.updatePreferences()
+        let prefs = PreferenceManager.shared.preferences
+        guard prefs.tweakEnabled && prefs.heySiriVietnameseBridge && prefs.vietnameseMode,
+              !ObjCBridge.isTextRequestInfo(info) else {
+            orig.startRequest(withInfo: info)
+            return
+        }
+        handoffHeySiriToVietnamese(delay: 0.30)
+    }
+
+    func startRequest(withInfo info: Any?, activationEvent event: Int64) {
+        PreferenceManager.shared.updatePreferences()
+        let prefs = PreferenceManager.shared.preferences
+        guard prefs.tweakEnabled && prefs.heySiriVietnameseBridge && prefs.vietnameseMode,
+              !ObjCBridge.isTextRequestInfo(info) else {
+            orig.startRequest(withInfo: info, activationEvent: event)
+            return
+        }
+        handoffHeySiriToVietnamese(delay: 0.30)
+    }
+
+    func _tellSpeechDelegateRecordingDidBegin(onAVRecordRoute route: Any?, audioSessionID sessionID: UInt32) {
+        PreferenceManager.shared.updatePreferences()
+        let prefs = PreferenceManager.shared.preferences
+        guard prefs.tweakEnabled && prefs.heySiriVietnameseBridge && prefs.vietnameseMode else {
+            orig._tellSpeechDelegateRecordingDidBegin(onAVRecordRoute: route, audioSessionID: sessionID)
+            return
+        }
+        handoffHeySiriToVietnamese(delay: 0.36)
+    }
+
+    // orion:new
+    func handoffHeySiriToVietnamese(delay: TimeInterval) {
+        // Release Apple's English Siri audio session cleanly before handing off the mic to SiriPlus Vietnamese ASR
+        try? ObjCBridge.runSafely {
+            let conn = self.target
+            if conn.responds(to: Selector(("stopSpeech"))) {
+                conn.stopSpeech()
+            }
+            if conn.responds(to: Selector(("cancelRequest"))) {
+                conn.cancelRequest()
+            }
+            if conn.responds(to: Selector(("endSession"))) {
+                conn.endSession()
+            }
+        }
+        guard HeySiriBridgeCoordinator.shared.tryClaimHandoff() else { return }
+        NSLog("[SiriPlus] Intercepted Hey Siri voice activation — handing off to Vietnamese Whisper/Gemini orb")
+        VietnameseSpeaker.shared.stop()
+        HeySiriBridgeCoordinator.shared.postSpringBoardListenNotification(delay: delay)
+    }
 
     func _tellSpeechDelegateSpeechRecognized(_ recognition: SASSpeechRecognized) {
         guard PreferenceManager.shared.preferences.tweakEnabled else {

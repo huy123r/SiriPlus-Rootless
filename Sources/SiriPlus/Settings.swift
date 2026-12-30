@@ -44,6 +44,7 @@ struct Settings {
     var geminiTTSModel: String = "gemini-3.8-flash-tts"
     var speechRate: Double = 1.00
     var showFloatingButton: Bool = true
+    var heySiriVietnameseBridge: Bool = true
 
     // Device & Personal Data tools
     var sendMailAllowed: Bool = false
@@ -102,6 +103,7 @@ struct Settings {
         self.geminiTTSModel = Settings.nonEmpty(dictionary["geminiTTSModel"] as? String, fallback: "gemini-3.8-flash-tts")
         self.speechRate = min(1.5, max(0.75, dictionary["speechRate"] as? Double ?? 1.00))
         self.showFloatingButton = dictionary["showFloatingButton"] as? Bool ?? true
+        self.heySiriVietnameseBridge = dictionary["heySiriVietnameseBridge"] as? Bool ?? true
 
         self.sendMailAllowed = dictionary["sendMailAllowed"] as? Bool ?? false
         self.sysInfoAllowed = dictionary["sysInfoAllowed"] as? Bool ?? true

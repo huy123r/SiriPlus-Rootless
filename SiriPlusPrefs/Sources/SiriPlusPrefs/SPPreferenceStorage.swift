@@ -76,6 +76,7 @@ final class SPPreferenceStorage: ObservableObject {
     @Published(key: "geminiTTSModel", registry: kSiriPlusPrefsRegistry) var geminiTTSModel: String = "gemini-3.8-flash-tts"
     @Published(key: "speechRate", registry: kSiriPlusPrefsRegistry) var speechRate: Double = 1.00
     @Published(key: "showFloatingButton", registry: kSiriPlusPrefsRegistry) var showFloatingButton: Bool = true
+    @Published(key: "heySiriVietnameseBridge", registry: kSiriPlusPrefsRegistry) var heySiriVietnameseBridge: Bool = true
 
     // Device & Personal Data tools
     @Published(key: "sendMailAllowed", registry: kSiriPlusPrefsRegistry) var sendMailAllowed: Bool = false

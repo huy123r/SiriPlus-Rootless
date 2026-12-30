@@ -133,6 +133,57 @@ extern CFTypeRef _Nullable MGCopyAnswer(CFStringRef property) __attribute__((wea
     return NO;
 }
 
++ (BOOL)isTextRequestInfo:(nullable id)info {
+    if (!info) {
+        return NO;
+    }
+    @try {
+        SEL textSel = NSSelectorFromString(@"text");
+        if ([info respondsToSelector:textSel]) {
+            id rawText = ((id (*)(id, SEL))objc_msgSend)(info, textSel);
+            if ([rawText isKindOfClass:[NSString class]] && ((NSString *)rawText).length > 0) {
+                return YES;
+            }
+        }
+    } @catch (NSException *exception) {
+        NSLog(@"[SiriPlus] isTextRequestInfo exception: %@", exception);
+    }
+    return NO;
+}
+
++ (void)dismissAppleSiriIfPresented {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        @try {
+            Class ctrlClass = NSClassFromString(@"SBAssistantController");
+            if (!ctrlClass) {
+                return;
+            }
+            SEL sharedSel = NSSelectorFromString(@"sharedInstanceIfExists");
+            if (![ctrlClass respondsToSelector:sharedSel]) {
+                sharedSel = NSSelectorFromString(@"sharedInstance");
+            }
+            if (![ctrlClass respondsToSelector:sharedSel]) {
+                return;
+            }
+            id ctrl = ((id (*)(id, SEL))objc_msgSend)(ctrlClass, sharedSel);
+            if (!ctrl) {
+                return;
+            }
+            SEL dismissSel = NSSelectorFromString(@"dismissAssistantViewIfNecessary");
+            if ([ctrl respondsToSelector:dismissSel]) {
+                ((void (*)(id, SEL))objc_msgSend)(ctrl, dismissSel);
+                return;
+            }
+            SEL dismissAnimSel = NSSelectorFromString(@"dismissAssistantViewIfNecessaryWithAnimation:");
+            if ([ctrl respondsToSelector:dismissAnimSel]) {
+                ((void (*)(id, SEL, NSInteger))objc_msgSend)(ctrl, dismissAnimSel, 1);
+            }
+        } @catch (NSException *exception) {
+            NSLog(@"[SiriPlus] dismissAppleSiriIfPresented exception: %@", exception);
+        }
+    });
+}
+
 + (BOOL)runSafely:(void (NS_NOESCAPE ^)(void))block error:(NSError * _Nullable * _Nullable)error {
     @try {
         if (block) {

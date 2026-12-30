@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
 
 private final class SiriPlusPassThroughWindow: UIWindow {
     weak var floatingOrb: UIView?
+    weak var floatingStatusPill: UIView?
     var isPanelPresented: Bool = false
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
@@ -18,24 +19,27 @@ private final class SiriPlusPassThroughWindow: UIWindow {
         if let orb = floatingOrb, hit === orb || hit.isDescendant(of: orb) {
             return hit
         }
+        if let pill = floatingStatusPill, !pill.isHidden, hit === pill || hit.isDescendant(of: pill) {
+            return hit
+        }
         return nil
     }
 }
 
-// MARK: - Live Audio Waveform Indicator
+// MARK: - Minimal Optical Audio Telemetry Strip (Header Voice Indicator)
 
 private final class VoiceWaveformView: UIView {
     private var barLayers: [CALayer] = []
-    private let barCount = 12
-    private var currentColor = UIColor(red: 0.32, green: 0.72, blue: 0.98, alpha: 1.0)
+    private let barCount = 9
+    private var currentColor = UIColor(red: 0.94, green: 0.96, blue: 0.99, alpha: 1.0)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
         for _ in 0..<barCount {
             let l = CALayer()
-            l.backgroundColor = currentColor.withAlphaComponent(0.30).cgColor
-            l.cornerRadius = 1.5
+            l.backgroundColor = currentColor.withAlphaComponent(0.24).cgColor
+            l.cornerRadius = 1.25
             layer.addSublayer(l)
             barLayers.append(l)
         }
@@ -56,7 +60,7 @@ private final class VoiceWaveformView: UIView {
         let h = bounds.height
         guard w > 0, h > 0 else { return }
 
-        let barWidth: CGFloat = 3.0
+        let barWidth: CGFloat = 2.5
         let spacing = (w - CGFloat(barCount) * barWidth) / CGFloat(max(1, barCount - 1))
         let mid = CGFloat(barCount - 1) / 2.0
 
@@ -65,13 +69,13 @@ private final class VoiceWaveformView: UIView {
         for i in 0..<barCount {
             let dist = abs(CGFloat(i) - mid) / max(1.0, mid)
             let envelope = 1.0 - dist * 0.55
-            let jitter: CGFloat = active ? CGFloat.random(in: 0.72...1.08) : 1.0
-            let norm = active ? min(1.0, max(0.14, CGFloat(level) * envelope * jitter + 0.12)) : 0.12
+            let jitter: CGFloat = active ? CGFloat.random(in: 0.75...1.06) : 1.0
+            let norm = active ? min(1.0, max(0.16, CGFloat(level) * envelope * jitter + 0.12)) : 0.16
             let barH = max(2.5, h * norm)
             let x = CGFloat(i) * (barWidth + spacing)
             let y = (h - barH) * 0.5
             barLayers[i].frame = CGRect(x: x, y: y, width: barWidth, height: barH)
-            barLayers[i].backgroundColor = color.withAlphaComponent(active ? 0.92 : 0.22).cgColor
+            barLayers[i].backgroundColor = color.withAlphaComponent(active ? 0.90 : 0.22).cgColor
         }
         CATransaction.commit()
     }
@@ -112,7 +116,7 @@ final class SiriPlusOverlayManager {
             self.overlayWindow = window
             self.rootVC = hostVC
             self.refreshVisibility()
-            NSLog("[SiriPlus] Floating assistant overlay installed")
+            NSLog("[SiriPlus] Liquid Glass floating overlay installed")
         }
         if Thread.isMainThread {
             work()
@@ -142,6 +146,15 @@ final class SiriPlusOverlayManager {
         }
     }
 
+    func startHandsFreeVietnameseListening(autoStopOnSilence: Bool, sourceLabel: String) {
+        DispatchQueue.main.async {
+            if self.overlayWindow == nil {
+                self.installIfNeeded()
+            }
+            self.rootVC?.beginFloatingOrbVoiceSession(autoStopOnSilence: autoStopOnSilence, sourceLabel: sourceLabel)
+        }
+    }
+
     func dismissPanelIfOpen() {
         DispatchQueue.main.async {
             self.rootVC?.hidePanel()
@@ -154,30 +167,36 @@ final class SiriPlusOverlayManager {
     }
 }
 
-// MARK: - SiriPlus Floating Panel Controller (Chat + Dedicated Personal Data Hub)
+// MARK: - SiriPlus Liquid Glass & Quiet Obsidian Sheet Controller
 
 private final class SiriPlusHostController: UIViewController, UITextFieldDelegate, PHPickerViewControllerDelegate, UIDocumentPickerDelegate, UITableViewDataSource, UITableViewDelegate {
     weak var ownerWindow: SiriPlusPassThroughWindow?
 
-    // Clean modern dark-glass palette
-    private let bgPanel = UIColor(red: 0.075, green: 0.082, blue: 0.118, alpha: 0.96)
-    private let bgCard = UIColor(red: 0.110, green: 0.122, blue: 0.172, alpha: 0.96)
-    private let hairlineBorder = UIColor(red: 0.22, green: 0.25, blue: 0.34, alpha: 0.85)
-    private let textPrimary = UIColor(red: 0.95, green: 0.96, blue: 0.99, alpha: 1.0)
-    private let textSecondary = UIColor(red: 0.62, green: 0.67, blue: 0.78, alpha: 1.0)
-    private let accentBlue = UIColor(red: 0.28, green: 0.74, blue: 0.98, alpha: 1.0)
-    private let accentViolet = UIColor(red: 0.56, green: 0.44, blue: 0.98, alpha: 1.0)
-    private let recordRed = UIColor(red: 0.94, green: 0.27, blue: 0.27, alpha: 1.0)
-    private let listenAmber = UIColor(red: 0.98, green: 0.65, blue: 0.14, alpha: 1.0)
+    // Unslop + Impeccable Quiet Obsidian Neutral Ramp (zero neon borders, zero purple chrome)
+    private let bgSheet = UIColor(red: 0.063, green: 0.067, blue: 0.082, alpha: 0.90)      // #101115
+    private let bgSurface = UIColor(red: 0.098, green: 0.104, blue: 0.125, alpha: 0.94)    // #191B20
+    private let bgControl = UIColor(red: 0.133, green: 0.141, blue: 0.169, alpha: 0.96)    // #22242B
+    private let hairline = UIColor.white.withAlphaComponent(0.09)
+    private let textPrimary = UIColor(red: 0.957, green: 0.961, blue: 0.973, alpha: 1.0)   // #F4F5F8
+    private let textSecondary = UIColor(red: 0.608, green: 0.631, blue: 0.675, alpha: 1.0) // #9BA1AC
+    private let textMuted = UIColor(red: 0.420, green: 0.443, blue: 0.486, alpha: 1.0)     // #6B717C
+    private let accentIce = UIColor(red: 0.40, green: 0.74, blue: 1.0, alpha: 1.0)         // Restrained optical accent
+    private let listenAmber = UIColor(red: 0.96, green: 0.66, blue: 0.20, alpha: 1.0)
+    private let recordRed = UIColor(red: 0.90, green: 0.28, blue: 0.28, alpha: 1.0)
 
-    // Floating SiriPlus Voice Orb
+    // Floating Liquid Glass Prism Orb + Compact Floating Status Pill (for Hold-to-Speak & Hey Siri)
     private let orbContainer = UIView()
     private let floatingOrb = AssistantOrbView()
+    private var orbLongPressGesture: UILongPressGestureRecognizer?
+    private let orbStatusPill = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterialDark))
+    private let orbStatusDot = UIView()
+    private let orbStatusLabel = UILabel()
 
-    // Panel Chrome
+    // Sheet Panel Chrome
     private let backdropView = UIView()
     private let panelContainer = UIView()
     private let panelBlur = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterialDark))
+    private let grabberView = UIView()
 
     // Header
     private let headerOrb = AssistantOrbView()
@@ -186,8 +205,8 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
     private let waveformView = VoiceWaveformView()
     private let speakToggleButton = UIButton(type: .system)
 
-    // 2-Tab Switcher: Trò chuyện / Kho Dữ Liệu
-    private let tabControl = UISegmentedControl(items: ["Trò chuyện", "Kho Dữ Liệu"])
+    // 2-Tab Switcher
+    private let tabControl = UISegmentedControl(items: ["Trò chuyện", "Kho dữ liệu"])
 
     // Tab 0: Chat View
     private let chatContainer = UIView()
@@ -198,23 +217,27 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
     private let micButton = UIButton(type: .system)
     private let sendButton = UIButton(type: .system)
 
-    // Tab 1: Dedicated Personal Data Hub (Nạp Ảnh, Tệp TXT/PDF, Ghi chú & Đọc phân tích)
+    // Tab 1: Personal Brain Data Hub
     private let dataHubContainer = UIView()
     private let dataTableView = UITableView(frame: .zero, style: .plain)
     private let dataEmptyLabel = UILabel()
 
     private var panelBottomConstraint: NSLayoutConstraint?
-
-    // Picker target: attach to single chat message vs save permanently to Personal Data Hub
     private var pickerSavesToHub = false
 
-    // Audio recording state (lossless 16kHz 16-bit mono PCM WAV)
+    // Voice capture & hands-free orb state
     private var audioRecorder: AVAudioRecorder?
     private var recordingURL: URL?
     private var isRecording = false
     private var isBusy = false
+    private var isOrbHandsFreeSession = false
+    private var autoStopOnSilence = false
+    private var heardSpeechInSession = false
+    private var silenceStartTime: Date?
+    private var voiceSourceLabel = ""
     private var recordingMeterTimer: Timer?
     private var recordingStartTime: Date?
+    private var pillDismissWorkItem: DispatchWorkItem?
 
     private var attachedImageData: Data?
     private var attachedImageName: String?
@@ -239,7 +262,8 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
     }
 
     func setOrbVisible(_ visible: Bool) {
-        orbContainer.isHidden = !visible || (ownerWindow?.isPanelPresented == true)
+        let keepOrbForVoice = isRecording || isBusy || VietnameseSpeaker.shared.isCurrentlySpeaking
+        orbContainer.isHidden = (!visible && !keepOrbForVoice) || (ownerWindow?.isPanelPresented == true)
     }
 
     private func bindSpeakerTelemetry() {
@@ -248,17 +272,24 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
             if speaking {
                 self.floatingOrb.setState(.speaking)
                 self.headerOrb.setState(.speaking)
-                self.speakToggleButton.setImage(UIImage(systemName: "speaker.slash.fill"), for: .normal)
-                self.speakToggleButton.tintColor = self.accentBlue
+                self.speakToggleButton.setImage(UIImage(systemName: "speaker.slash"), for: .normal)
+                self.speakToggleButton.tintColor = self.textPrimary
                 if !self.isRecording && !self.isBusy {
-                    self.statusLabel.text = "Đang đọc câu trả lời..."
+                    self.statusLabel.text = "Đang trả lời"
+                    if self.ownerWindow?.isPanelPresented == false {
+                        self.showOrbStatusPill(text: "Đang trả lời • Chạm để dừng", dotColor: self.accentIce, autoHideAfter: nil)
+                    }
                 }
             } else {
                 if !self.isRecording && !self.isBusy {
                     self.floatingOrb.setState(.idle)
                     self.headerOrb.setState(.idle)
-                    self.waveformView.update(level: 0.0, active: false, color: self.accentBlue)
+                    self.waveformView.update(level: 0.0, active: false, color: self.textPrimary)
                     self.statusLabel.text = self.idleStatusText()
+                    self.hideOrbStatusPill(after: 0.8)
+                    self.isOrbHandsFreeSession = false
+                    let prefs = PreferenceManager.shared.preferences
+                    self.setOrbVisible(prefs.tweakEnabled && prefs.showFloatingButton)
                 }
                 self.speakToggleButton.setImage(UIImage(systemName: "speaker.wave.2"), for: .normal)
                 self.speakToggleButton.tintColor = self.textSecondary
@@ -270,7 +301,7 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
             guard !self.isRecording else { return }
             self.floatingOrb.updateAudioLevel(level)
             self.headerOrb.updateAudioLevel(level)
-            self.waveformView.update(level: level, active: level > 0.02, color: self.accentBlue)
+            self.waveformView.update(level: level, active: level > 0.02, color: self.accentIce)
         }
 
         VietnameseSpeaker.shared.onTTSStatusChanged = { [weak self] status in
@@ -285,14 +316,14 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
         let model = PreferenceManager.shared.preferences.getModel()
         let docs = PersonalDataStore.shared.documentsSnapshot.count
         let notes = PersonalDataStore.shared.notesSnapshot.count
-        return "\(model) • \(docs) tệp/ảnh, \(notes) ghi chú"
+        return "\(model) · \(docs) tài liệu · \(notes) ghi chú"
     }
 
-    // MARK: - Floating SiriPlus Voice Orb
+    // MARK: - Floating Liquid Glass Prism Orb (Tap = Panel / Stop, Hold = Start Speaking, Tap Again = Send)
 
     private func setupFloatingOrb() {
-        let size: CGFloat = 58
-        orbContainer.frame = CGRect(x: UIScreen.main.bounds.width - size - 12, y: 180, width: size, height: size)
+        let size: CGFloat = 60
+        orbContainer.frame = CGRect(x: UIScreen.main.bounds.width - size - 16, y: 180, width: size, height: size)
         orbContainer.backgroundColor = .clear
         orbContainer.clipsToBounds = false
 
@@ -301,64 +332,228 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
         orbContainer.addSubview(floatingOrb)
 
         let tap = UITapGestureRecognizer(target: self, action: #selector(orbTapped))
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(handleOrbLongPress(_:)))
+        hold.minimumPressDuration = 0.36
+        hold.allowableMovement = 14
+        self.orbLongPressGesture = hold
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handleOrbPan(_:)))
+
         orbContainer.addGestureRecognizer(tap)
+        orbContainer.addGestureRecognizer(hold)
         orbContainer.addGestureRecognizer(pan)
 
         view.addSubview(orbContainer)
         ownerWindow?.floatingOrb = orbContainer
+
+        // Compact frosted status pill shown beside/above the floating orb during hands-free voice turns
+        orbStatusPill.layer.cornerRadius = 16
+        orbStatusPill.layer.cornerCurve = .continuous
+        orbStatusPill.clipsToBounds = true
+        orbStatusPill.layer.borderWidth = 1.0
+        orbStatusPill.layer.borderColor = hairline.cgColor
+        orbStatusPill.isHidden = true
+        orbStatusPill.alpha = 0
+
+        orbStatusDot.layer.cornerRadius = 3.5
+        orbStatusDot.backgroundColor = accentIce
+        orbStatusDot.translatesAutoresizingMaskIntoConstraints = false
+
+        orbStatusLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        orbStatusLabel.textColor = textPrimary
+        orbStatusLabel.lineBreakMode = .byTruncatingTail
+        orbStatusLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        orbStatusPill.contentView.addSubview(orbStatusDot)
+        orbStatusPill.contentView.addSubview(orbStatusLabel)
+
+        NSLayoutConstraint.activate([
+            orbStatusDot.leadingAnchor.constraint(equalTo: orbStatusPill.contentView.leadingAnchor, constant: 12),
+            orbStatusDot.centerYAnchor.constraint(equalTo: orbStatusPill.contentView.centerYAnchor),
+            orbStatusDot.widthAnchor.constraint(equalToConstant: 7),
+            orbStatusDot.heightAnchor.constraint(equalToConstant: 7),
+
+            orbStatusLabel.leadingAnchor.constraint(equalTo: orbStatusDot.trailingAnchor, constant: 8),
+            orbStatusLabel.trailingAnchor.constraint(equalTo: orbStatusPill.contentView.trailingAnchor, constant: -12),
+            orbStatusLabel.centerYAnchor.constraint(equalTo: orbStatusPill.contentView.centerYAnchor)
+        ])
+
+        let pillTap = UITapGestureRecognizer(target: self, action: #selector(orbPillTapped))
+        orbStatusPill.addGestureRecognizer(pillTap)
+
+        view.addSubview(orbStatusPill)
+        ownerWindow?.floatingStatusPill = orbStatusPill
+    }
+
+    private func repositionOrbStatusPill() {
+        let labelSize = orbStatusLabel.sizeThatFits(CGSize(width: 220, height: 24))
+        let pillW = min(view.bounds.width - 32, max(124, labelSize.width + 42))
+        let pillH: CGFloat = 32
+        let orbFrame = orbContainer.frame
+
+        var x = orbFrame.midX - pillW * 0.5
+        x = max(16, min(view.bounds.width - pillW - 16, x))
+        var y = orbFrame.minY - pillH - 10
+        if y < view.safeAreaInsets.top + 8 {
+            y = orbFrame.maxY + 10
+        }
+        orbStatusPill.frame = CGRect(x: x, y: y, width: pillW, height: pillH)
+    }
+
+    private func showOrbStatusPill(text: String, dotColor: UIColor, autoHideAfter: TimeInterval?) {
+        pillDismissWorkItem?.cancel()
+        orbStatusLabel.text = text
+        orbStatusDot.backgroundColor = dotColor
+        repositionOrbStatusPill()
+        orbStatusPill.isHidden = false
+        UIView.animate(withDuration: 0.18, delay: 0, options: [.curveEaseOut]) {
+            self.orbStatusPill.alpha = 1.0
+        }
+        if let delay = autoHideAfter {
+            hideOrbStatusPill(after: delay)
+        }
+    }
+
+    private func hideOrbStatusPill(after delay: TimeInterval = 0) {
+        pillDismissWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            UIView.animate(withDuration: 0.18, animations: {
+                self.orbStatusPill.alpha = 0
+            }) { _ in
+                if self.orbStatusPill.alpha == 0 {
+                    self.orbStatusPill.isHidden = true
+                }
+            }
+        }
+        pillDismissWorkItem = work
+        if delay <= 0 {
+            work.perform()
+        } else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        }
+    }
+
+    @objc private func orbPillTapped() {
+        if isRecording {
+            stopAndSendRecording()
+        } else {
+            showPanel(initialTab: 0)
+        }
+    }
+
+    @objc private func handleOrbLongPress(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began else { return }
+        guard !isRecording && !isBusy else { return }
+        beginFloatingOrbVoiceSession(autoStopOnSilence: false, sourceLabel: "")
+    }
+
+    func beginFloatingOrbVoiceSession(autoStopOnSilence: Bool, sourceLabel: String) {
+        guard !isRecording && !isBusy else { return }
+        if ownerWindow?.isPanelPresented == true {
+            hidePanel()
+        }
+        orbContainer.isHidden = false
+        isOrbHandsFreeSession = true
+        self.autoStopOnSilence = autoStopOnSilence
+        self.voiceSourceLabel = sourceLabel
+        self.heardSpeechInSession = false
+        self.silenceStartTime = nil
+
+        UIView.animate(withDuration: 0.20, delay: 0, options: [.curveEaseOut]) {
+            self.orbContainer.transform = CGAffineTransform(scaleX: 1.12, y: 1.12)
+        }
+
+        let initialHint = sourceLabel.isEmpty
+            ? "Đang nghe 0:00 · Chạm nút để gửi"
+            : "\(sourceLabel) · Đang nghe"
+        showOrbStatusPill(text: initialHint, dotColor: listenAmber, autoHideAfter: nil)
+        startRecording(handsFreeOrb: true)
     }
 
     @objc private func handleOrbPan(_ gesture: UIPanGestureRecognizer) {
+        if let holdState = orbLongPressGesture?.state, holdState == .began || holdState == .changed {
+            gesture.setTranslation(.zero, in: view)
+            return
+        }
         let translation = gesture.translation(in: view)
         var center = orbContainer.center
         center.x += translation.x
         center.y += translation.y
         orbContainer.center = center
         gesture.setTranslation(.zero, in: view)
+        if !orbStatusPill.isHidden {
+            repositionOrbStatusPill()
+        }
 
         if gesture.state == .ended || gesture.state == .cancelled {
             let bounds = view.bounds
             let half = orbContainer.bounds.width / 2
-            let snapX: CGFloat = (center.x < bounds.midX) ? (half + 10) : (bounds.width - half - 10)
-            let clampedY = min(max(center.y, 72), bounds.height - 96)
+            let snapX: CGFloat = (center.x < bounds.midX) ? (half + 12) : (bounds.width - half - 12)
+            let clampedY = min(max(center.y, 76), bounds.height - 96)
             UIView.animate(withDuration: 0.24, delay: 0, options: [.curveEaseOut]) {
                 self.orbContainer.center = CGPoint(x: snapX, y: clampedY)
+                if !self.orbStatusPill.isHidden {
+                    self.repositionOrbStatusPill()
+                }
             }
         }
     }
 
     @objc private func orbTapped() {
+        // 1. If recording via Hold-to-Speak or Hey Siri, 1 tap finishes and sends question to AI!
+        if isRecording {
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            stopAndSendRecording()
+            return
+        }
+        // 2. If currently speaking aloud on the floating orb, 1 tap stops playback cleanly
+        if VietnameseSpeaker.shared.isCurrentlySpeaking {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            VietnameseSpeaker.shared.stop()
+            return
+        }
+        // 3. Ignore accidental taps while AI is thinking
+        if isBusy {
+            return
+        }
+        // 4. Otherwise open the full SiriPlus sheet
         showPanel(initialTab: 0)
     }
 
-    // MARK: - Assistant Panel Layout
+    // MARK: - Quiet Obsidian Native Sheet Layout (4px Grid, Nested Radii, Zero Slop)
 
     private func setupPanelUI() {
-        backdropView.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+        backdropView.backgroundColor = UIColor.black.withAlphaComponent(0.46)
         backdropView.translatesAutoresizingMaskIntoConstraints = false
         backdropView.isHidden = true
         let tapOut = UITapGestureRecognizer(target: self, action: #selector(hidePanel))
         backdropView.addGestureRecognizer(tapOut)
         view.addSubview(backdropView)
 
-        panelContainer.backgroundColor = bgPanel
-        panelContainer.layer.cornerRadius = 18
+        panelContainer.backgroundColor = bgSheet
+        panelContainer.layer.cornerRadius = 24
+        panelContainer.layer.cornerCurve = .continuous
         panelContainer.layer.borderWidth = 1.0
-        panelContainer.layer.borderColor = hairlineBorder.cgColor
+        panelContainer.layer.borderColor = hairline.cgColor
         panelContainer.clipsToBounds = true
         panelContainer.translatesAutoresizingMaskIntoConstraints = false
         panelContainer.isHidden = true
         view.addSubview(panelContainer)
 
         panelBlur.translatesAutoresizingMaskIntoConstraints = false
-        panelBlur.alpha = 0.45
+        panelBlur.alpha = 0.55
         panelContainer.addSubview(panelBlur)
+
+        // Native top sheet grabber
+        grabberView.backgroundColor = UIColor.white.withAlphaComponent(0.22)
+        grabberView.layer.cornerRadius = 2
+        grabberView.translatesAutoresizingMaskIntoConstraints = false
+        panelContainer.addSubview(grabberView)
 
         headerOrb.translatesAutoresizingMaskIntoConstraints = false
 
         titleLabel.text = "SiriPlus"
-        titleLabel.font = .systemFont(ofSize: 16, weight: .semibold)
+        titleLabel.font = .systemFont(ofSize: 17, weight: .semibold)
         titleLabel.textColor = textPrimary
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
@@ -369,7 +564,7 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
 
         waveformView.translatesAutoresizingMaskIntoConstraints = false
 
-        let iconCfg = UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
+        let iconCfg = UIImage.SymbolConfiguration(pointSize: 15, weight: .regular)
         speakToggleButton.setImage(UIImage(systemName: "speaker.wave.2", withConfiguration: iconCfg), for: .normal)
         speakToggleButton.tintColor = textSecondary
         speakToggleButton.addTarget(self, action: #selector(replayOrStopSpeech), for: .touchUpInside)
@@ -395,14 +590,14 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
         headerActions.translatesAutoresizingMaskIntoConstraints = false
 
         let divider = UIView()
-        divider.backgroundColor = hairlineBorder
+        divider.backgroundColor = hairline
         divider.translatesAutoresizingMaskIntoConstraints = false
 
         tabControl.selectedSegmentIndex = 0
-        tabControl.backgroundColor = bgCard
-        tabControl.selectedSegmentTintColor = accentViolet.withAlphaComponent(0.32)
+        tabControl.backgroundColor = bgSurface
+        tabControl.selectedSegmentTintColor = bgControl
         tabControl.setTitleTextAttributes([.foregroundColor: textSecondary, .font: UIFont.systemFont(ofSize: 13, weight: .medium)], for: .normal)
-        tabControl.setTitleTextAttributes([.foregroundColor: textPrimary, .font: UIFont.systemFont(ofSize: 13, weight: .semibold)], for: .selected)
+        tabControl.setTitleTextAttributes([.foregroundColor: textPrimary, .font: UIFont.systemFont(ofSize: 13, weight: .medium)], for: .selected)
         tabControl.addTarget(self, action: #selector(tabChanged), for: .valueChanged)
         tabControl.translatesAutoresizingMaskIntoConstraints = false
 
@@ -423,7 +618,7 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
         panelContainer.addSubview(dataHubContainer)
         setupDataHubTab()
 
-        let bottomConstraint = panelContainer.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16)
+        let bottomConstraint = panelContainer.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -12)
         self.panelBottomConstraint = bottomConstraint
 
         NSLayoutConstraint.activate([
@@ -442,12 +637,17 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
             panelBlur.trailingAnchor.constraint(equalTo: panelContainer.trailingAnchor),
             panelBlur.bottomAnchor.constraint(equalTo: panelContainer.bottomAnchor),
 
-            headerOrb.topAnchor.constraint(equalTo: panelContainer.topAnchor, constant: 12),
-            headerOrb.leadingAnchor.constraint(equalTo: panelContainer.leadingAnchor, constant: 14),
-            headerOrb.widthAnchor.constraint(equalToConstant: 34),
-            headerOrb.heightAnchor.constraint(equalToConstant: 34),
+            grabberView.topAnchor.constraint(equalTo: panelContainer.topAnchor, constant: 8),
+            grabberView.centerXAnchor.constraint(equalTo: panelContainer.centerXAnchor),
+            grabberView.widthAnchor.constraint(equalToConstant: 36),
+            grabberView.heightAnchor.constraint(equalToConstant: 4),
 
-            titleLabel.topAnchor.constraint(equalTo: panelContainer.topAnchor, constant: 12),
+            headerOrb.topAnchor.constraint(equalTo: grabberView.bottomAnchor, constant: 12),
+            headerOrb.leadingAnchor.constraint(equalTo: panelContainer.leadingAnchor, constant: 16),
+            headerOrb.widthAnchor.constraint(equalToConstant: 36),
+            headerOrb.heightAnchor.constraint(equalToConstant: 36),
+
+            titleLabel.topAnchor.constraint(equalTo: headerOrb.topAnchor, constant: -1),
             titleLabel.leadingAnchor.constraint(equalTo: headerOrb.trailingAnchor, constant: 12),
 
             statusLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 2),
@@ -456,8 +656,8 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
 
             waveformView.centerYAnchor.constraint(equalTo: headerOrb.centerYAnchor),
             waveformView.trailingAnchor.constraint(equalTo: headerActions.leadingAnchor, constant: -8),
-            waveformView.widthAnchor.constraint(equalToConstant: 52),
-            waveformView.heightAnchor.constraint(equalToConstant: 18),
+            waveformView.widthAnchor.constraint(equalToConstant: 44),
+            waveformView.heightAnchor.constraint(equalToConstant: 16),
 
             headerActions.centerYAnchor.constraint(equalTo: headerOrb.centerYAnchor),
             headerActions.trailingAnchor.constraint(equalTo: panelContainer.trailingAnchor, constant: -12),
@@ -485,36 +685,38 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
     }
 
     private func setupChatTab() {
-        chatTextView.backgroundColor = bgCard
-        chatTextView.layer.cornerRadius = 12
+        chatTextView.backgroundColor = bgSurface
+        chatTextView.layer.cornerRadius = 16
+        chatTextView.layer.cornerCurve = .continuous
         chatTextView.layer.borderWidth = 1.0
-        chatTextView.layer.borderColor = hairlineBorder.cgColor
+        chatTextView.layer.borderColor = hairline.cgColor
         chatTextView.isEditable = false
-        chatTextView.textContainerInset = UIEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
+        chatTextView.textContainerInset = UIEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
         chatTextView.indicatorStyle = .white
         chatTextView.translatesAutoresizingMaskIntoConstraints = false
 
-        attachmentBar.backgroundColor = accentBlue.withAlphaComponent(0.14)
-        attachmentBar.layer.cornerRadius = 8
+        attachmentBar.backgroundColor = bgControl
+        attachmentBar.layer.cornerRadius = 10
+        attachmentBar.layer.cornerCurve = .continuous
         attachmentBar.layer.borderWidth = 1.0
-        attachmentBar.layer.borderColor = accentBlue.withAlphaComponent(0.35).cgColor
+        attachmentBar.layer.borderColor = hairline.cgColor
         attachmentBar.isHidden = true
         attachmentBar.translatesAutoresizingMaskIntoConstraints = false
 
         attachmentLabel.font = .systemFont(ofSize: 12, weight: .medium)
-        attachmentLabel.textColor = accentBlue
+        attachmentLabel.textColor = textPrimary
         attachmentLabel.translatesAutoresizingMaskIntoConstraints = false
 
         let clearAttachBtn = UIButton(type: .system)
-        clearAttachBtn.setImage(UIImage(systemName: "xmark"), for: .normal)
-        clearAttachBtn.tintColor = accentBlue
+        clearAttachBtn.setImage(UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .medium)), for: .normal)
+        clearAttachBtn.tintColor = textSecondary
         clearAttachBtn.addTarget(self, action: #selector(clearAttachments), for: .touchUpInside)
         clearAttachBtn.translatesAutoresizingMaskIntoConstraints = false
 
         attachmentBar.addSubview(attachmentLabel)
         attachmentBar.addSubview(clearAttachBtn)
 
-        let iconCfg = UIImage.SymbolConfiguration(pointSize: 16, weight: .medium)
+        let iconCfg = UIImage.SymbolConfiguration(pointSize: 16, weight: .regular)
         let photoBtn = UIButton(type: .system)
         photoBtn.setImage(UIImage(systemName: "photo", withConfiguration: iconCfg), for: .normal)
         photoBtn.tintColor = textSecondary
@@ -525,40 +727,47 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
         fileBtn.tintColor = textSecondary
         fileBtn.addTarget(self, action: #selector(attachFileTapped), for: .touchUpInside)
 
-        inputField.backgroundColor = bgCard
+        inputField.backgroundColor = bgSurface
         inputField.textColor = textPrimary
-        inputField.tintColor = accentBlue
-        inputField.layer.cornerRadius = 8
+        inputField.tintColor = textPrimary
+        inputField.layer.cornerRadius = 12
+        inputField.layer.cornerCurve = .continuous
         inputField.layer.borderWidth = 1.0
-        inputField.layer.borderColor = hairlineBorder.cgColor
+        inputField.layer.borderColor = hairline.cgColor
         inputField.font = .systemFont(ofSize: 14, weight: .regular)
         inputField.attributedPlaceholder = NSAttributedString(
-            string: "Nhập câu hỏi cho SiriPlus...",
-            attributes: [.foregroundColor: textSecondary.withAlphaComponent(0.75)]
+            string: "Nhập câu hỏi",
+            attributes: [.foregroundColor: textMuted]
         )
-        let leftPad = UIView(frame: CGRect(x: 0, y: 0, width: 10, height: 36))
+        let leftPad = UIView(frame: CGRect(x: 0, y: 0, width: 12, height: 40))
         inputField.leftView = leftPad
         inputField.leftViewMode = .always
         inputField.returnKeyType = .send
         inputField.delegate = self
 
-        sendButton.setImage(UIImage(systemName: "paperplane.fill", withConfiguration: iconCfg), for: .normal)
-        sendButton.tintColor = accentBlue
+        sendButton.setImage(UIImage(systemName: "arrow.up", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)), for: .normal)
+        sendButton.tintColor = bgSheet
+        sendButton.backgroundColor = textPrimary
+        sendButton.layer.cornerRadius = 16
         sendButton.addTarget(self, action: #selector(sendTextTapped), for: .touchUpInside)
 
-        micButton.setImage(UIImage(systemName: "mic.fill", withConfiguration: iconCfg), for: .normal)
-        micButton.tintColor = .white
-        micButton.backgroundColor = accentViolet
+        micButton.setImage(UIImage(systemName: "mic.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)), for: .normal)
+        micButton.tintColor = textPrimary
+        micButton.backgroundColor = bgControl
         micButton.layer.cornerRadius = 18
+        micButton.layer.borderWidth = 1.0
+        micButton.layer.borderColor = hairline.cgColor
         micButton.addTarget(self, action: #selector(micTapped), for: .touchUpInside)
 
-        for b in [photoBtn, fileBtn, sendButton] {
+        for b in [photoBtn, fileBtn] {
             b.widthAnchor.constraint(equalToConstant: 32).isActive = true
             b.heightAnchor.constraint(equalToConstant: 36).isActive = true
         }
+        sendButton.widthAnchor.constraint(equalToConstant: 32).isActive = true
+        sendButton.heightAnchor.constraint(equalToConstant: 32).isActive = true
         micButton.widthAnchor.constraint(equalToConstant: 36).isActive = true
         micButton.heightAnchor.constraint(equalToConstant: 36).isActive = true
-        inputField.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        inputField.heightAnchor.constraint(equalToConstant: 40).isActive = true
 
         let inputRow = UIStackView(arrangedSubviews: [photoBtn, fileBtn, inputField, sendButton, micButton])
         inputRow.axis = .horizontal
@@ -581,7 +790,7 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
             attachmentBar.bottomAnchor.constraint(equalTo: inputRow.topAnchor, constant: -8),
             attachmentBar.heightAnchor.constraint(equalToConstant: 28),
 
-            attachmentLabel.leadingAnchor.constraint(equalTo: attachmentBar.leadingAnchor, constant: 10),
+            attachmentLabel.leadingAnchor.constraint(equalTo: attachmentBar.leadingAnchor, constant: 12),
             attachmentLabel.centerYAnchor.constraint(equalTo: attachmentBar.centerYAnchor),
             attachmentLabel.trailingAnchor.constraint(equalTo: clearAttachBtn.leadingAnchor, constant: -8),
 
@@ -597,12 +806,12 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
     }
 
     private func setupDataHubTab() {
-        let btnCfg = UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+        let btnCfg = UIImage.SymbolConfiguration(pointSize: 13, weight: .medium)
 
-        let addImgBtn = makeActionButton(title: "Nạp Ảnh", icon: "photo.on.rectangle", cfg: btnCfg)
+        let addImgBtn = makeActionButton(title: "Nạp ảnh", icon: "photo.on.rectangle", cfg: btnCfg)
         addImgBtn.addTarget(self, action: #selector(saveImageToHubTapped), for: .touchUpInside)
 
-        let addFileBtn = makeActionButton(title: "Nạp TXT / PDF", icon: "doc.badge.plus", cfg: btnCfg)
+        let addFileBtn = makeActionButton(title: "Nạp tệp", icon: "doc.badge.plus", cfg: btnCfg)
         addFileBtn.addTarget(self, action: #selector(saveFileToHubTapped), for: .touchUpInside)
 
         let addNoteBtn = makeActionButton(title: "Ghi chú", icon: "plus", cfg: btnCfg)
@@ -614,16 +823,17 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
         actionRow.distribution = .fillEqually
         actionRow.translatesAutoresizingMaskIntoConstraints = false
 
-        dataTableView.backgroundColor = bgCard
-        dataTableView.layer.cornerRadius = 12
+        dataTableView.backgroundColor = bgSurface
+        dataTableView.layer.cornerRadius = 16
+        dataTableView.layer.cornerCurve = .continuous
         dataTableView.layer.borderWidth = 1.0
-        dataTableView.layer.borderColor = hairlineBorder.cgColor
-        dataTableView.separatorColor = hairlineBorder
+        dataTableView.layer.borderColor = hairline.cgColor
+        dataTableView.separatorColor = hairline
         dataTableView.dataSource = self
         dataTableView.delegate = self
         dataTableView.translatesAutoresizingMaskIntoConstraints = false
 
-        dataEmptyLabel.text = "Kho Dữ Liệu Cá Nhân (Bộ não AI) đang trống.\nMọi ảnh, tệp TXT/PDF và ghi chú bạn nạp vào đây sẽ được SiriPlus ghi nhớ vĩnh viễn và tự động sử dụng làm kiến thức riêng mỗi khi bạn hỏi."
+        dataEmptyLabel.text = "Bộ não dữ liệu cá nhân đang trống.\nNạp ảnh, tệp TXT, PDF hoặc ghi chú để SiriPlus ghi nhớ và sử dụng làm kiến thức riêng mỗi khi bạn hỏi."
         dataEmptyLabel.numberOfLines = 0
         dataEmptyLabel.textAlignment = .center
         dataEmptyLabel.font = .systemFont(ofSize: 13)
@@ -638,7 +848,7 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
             actionRow.topAnchor.constraint(equalTo: dataHubContainer.topAnchor),
             actionRow.leadingAnchor.constraint(equalTo: dataHubContainer.leadingAnchor),
             actionRow.trailingAnchor.constraint(equalTo: dataHubContainer.trailingAnchor),
-            actionRow.heightAnchor.constraint(equalToConstant: 38),
+            actionRow.heightAnchor.constraint(equalToConstant: 36),
 
             dataTableView.topAnchor.constraint(equalTo: actionRow.bottomAnchor, constant: 12),
             dataTableView.leadingAnchor.constraint(equalTo: dataHubContainer.leadingAnchor),
@@ -646,8 +856,8 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
             dataTableView.bottomAnchor.constraint(equalTo: dataHubContainer.bottomAnchor),
 
             dataEmptyLabel.centerYAnchor.constraint(equalTo: dataTableView.centerYAnchor),
-            dataEmptyLabel.leadingAnchor.constraint(equalTo: dataTableView.leadingAnchor, constant: 20),
-            dataEmptyLabel.trailingAnchor.constraint(equalTo: dataTableView.trailingAnchor, constant: -20)
+            dataEmptyLabel.leadingAnchor.constraint(equalTo: dataTableView.leadingAnchor, constant: 24),
+            dataEmptyLabel.trailingAnchor.constraint(equalTo: dataTableView.trailingAnchor, constant: -24)
         ])
     }
 
@@ -655,15 +865,16 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
         let btn = UIButton(type: .system)
         btn.setImage(UIImage(systemName: icon, withConfiguration: cfg), for: .normal)
         btn.setTitle(" " + title, for: .normal)
-        btn.titleLabel?.font = .systemFont(ofSize: 12, weight: .semibold)
+        btn.titleLabel?.font = .systemFont(ofSize: 13, weight: .medium)
         btn.titleLabel?.lineBreakMode = .byTruncatingTail
-        btn.tintColor = accentBlue
+        btn.tintColor = textSecondary
         btn.setTitleColor(textPrimary, for: .normal)
-        btn.backgroundColor = bgCard
+        btn.backgroundColor = bgControl
         btn.layer.cornerRadius = 10
+        btn.layer.cornerCurve = .continuous
         btn.layer.borderWidth = 1.0
-        btn.layer.borderColor = hairlineBorder.cgColor
-        btn.contentEdgeInsets = UIEdgeInsets(top: 0, left: 6, bottom: 0, right: 6)
+        btn.layer.borderColor = hairline.cgColor
+        btn.contentEdgeInsets = UIEdgeInsets(top: 0, left: 8, bottom: 0, right: 8)
         return btn
     }
 
@@ -695,16 +906,16 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
 
     func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
         if section == 0 {
-            return savedDocuments.isEmpty ? nil : "Ảnh & Tệp đã nạp (\(savedDocuments.count))"
+            return savedDocuments.isEmpty ? nil : "Ảnh và tệp đã nạp (\(savedDocuments.count))"
         }
         return savedNotes.isEmpty ? nil : "Ghi chú cá nhân (\(savedNotes.count))"
     }
 
     func tableView(_ tableView: UITableView, willDisplayHeaderView view: UIView, forSection section: Int) {
         if let header = view as? UITableViewHeaderFooterView {
-            header.contentView.backgroundColor = bgPanel
+            header.contentView.backgroundColor = bgSheet
             header.textLabel?.textColor = textSecondary
-            header.textLabel?.font = .systemFont(ofSize: 12, weight: .semibold)
+            header.textLabel?.font = .systemFont(ofSize: 12, weight: .medium)
         }
     }
 
@@ -723,18 +934,18 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
         cell.detailTextLabel?.numberOfLines = 2
         cell.selectionStyle = .none
 
-        let iconCfg = UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
+        let iconCfg = UIImage.SymbolConfiguration(pointSize: 15, weight: .regular)
         if indexPath.section == 0 {
             let item = savedDocuments[indexPath.row]
             let iconName = (item.kind == "image") ? "photo" : "doc.text"
             cell.imageView?.image = UIImage(systemName: iconName, withConfiguration: iconCfg)
-            cell.imageView?.tintColor = accentBlue
+            cell.imageView?.tintColor = textSecondary
             cell.textLabel?.text = item.title
             cell.detailTextLabel?.text = item.summary
         } else {
             let note = savedNotes[indexPath.row]
             cell.imageView?.image = UIImage(systemName: "bookmark", withConfiguration: iconCfg)
-            cell.imageView?.tintColor = accentViolet
+            cell.imageView?.tintColor = textSecondary
             cell.textLabel?.text = note.note
             cell.detailTextLabel?.text = note.createdAt
         }
@@ -765,7 +976,7 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
     private func presentDocumentActions(for item: SavedDocumentItem) {
         let preview = String(item.extractedContent.prefix(480))
         let alert = UIAlertController(title: item.title, message: preview, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "Phân tích & Đọc nghe", style: .default) { _ in
+        alert.addAction(UIAlertAction(title: "Phân tích và đọc nghe", style: .default) { _ in
             self.tabControl.selectedSegmentIndex = 0
             self.tabChanged()
             self.runPromptFromUI("Hãy phân tích và tóm tắt rõ ràng các nội dung quan trọng trong tài liệu '\(item.title)' bằng tiếng Việt.")
@@ -789,7 +1000,7 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
 
     @objc private func saveImageToHubTapped() {
         pickerSavesToHub = true
-        presentPhotoSourceSheet(title: "Nạp Ảnh vào Kho Dữ Liệu Cá Nhân")
+        presentPhotoSourceSheet(title: "Nạp ảnh vào kho dữ liệu")
     }
 
     @objc private func saveFileToHubTapped() {
@@ -798,7 +1009,7 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
     }
 
     @objc private func addPersonalNoteTapped() {
-        let alert = UIAlertController(title: "Thêm ghi chú cá nhân", message: "Ví dụ: Mình tên Huy, học lớp 11A5, thích nghe nhạc nhẹ", preferredStyle: .alert)
+        let alert = UIAlertController(title: "Thêm ghi chú cá nhân", message: "Ví dụ: Mình tên Huy, học lớp 11A5", preferredStyle: .alert)
         alert.addTextField { tf in
             tf.placeholder = "Nhập thông tin muốn AI ghi nhớ"
         }
@@ -815,17 +1026,17 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
     private func promptTitleAndIngestImage(_ jpeg: Data, defaultTitle: String) {
         let alert = UIAlertController(
             title: "Đặt tên cho ảnh",
-            message: "Đặt tên dễ nhớ (ví dụ: Thời khóa biểu) để sau này dễ tra cứu và nghe AI phân tích.",
+            message: "Đặt tên ngắn gọn như Thời khóa biểu để dễ tra cứu.",
             preferredStyle: .alert
         )
         alert.addTextField { tf in
             tf.text = defaultTitle
-            tf.placeholder = "Ví dụ: Thời khóa biểu"
+            tf.placeholder = "Thời khóa biểu"
         }
-        alert.addAction(UIAlertAction(title: "Phân tích & Nạp", style: .default) { _ in
+        alert.addAction(UIAlertAction(title: "Phân tích và nạp", style: .default) { _ in
             let title = (alert.textFields?.first?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let finalTitle = title.isEmpty ? defaultTitle : title
-            self.setBusy(true, status: "Đang trích xuất nội dung '\(finalTitle)'...")
+            self.setBusy(true, status: "Đang trích xuất \(finalTitle)")
             DispatchQueue.global(qos: .userInitiated).async {
                 let outcome = SiriPlusEngine.ingestImageToPersonalData(title: finalTitle, imageData: jpeg)
                 DispatchQueue.main.async {
@@ -861,15 +1072,16 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
     }
 
     @objc private func keyboardWillHide(_ note: Notification) {
-        panelBottomConstraint?.constant = -16
+        panelBottomConstraint?.constant = -12
         UIView.animate(withDuration: 0.24) {
             self.view.layoutIfNeeded()
         }
     }
 
-    // MARK: - Present / Dismiss Panel
+    // MARK: - Present / Dismiss Sheet
 
     func showPanel(initialTab: Int = 0) {
+        hideOrbStatusPill(after: 0)
         tabControl.selectedSegmentIndex = (initialTab == 1) ? 1 : 0
         tabChanged()
         statusLabel.text = idleStatusText()
@@ -879,7 +1091,7 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
         backdropView.isHidden = false
         panelContainer.isHidden = false
         panelContainer.alpha = 0
-        panelContainer.transform = CGAffineTransform(translationX: 0, y: 20)
+        panelContainer.transform = CGAffineTransform(translationX: 0, y: 18)
         UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut]) {
             self.panelContainer.alpha = 1
             self.panelContainer.transform = .identity
@@ -889,18 +1101,18 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
 
     @objc func hidePanel() {
         view.endEditing(true)
-        if isRecording || audioRecorder != nil {
+        if !isOrbHandsFreeSession && (isRecording || audioRecorder != nil) {
             cancelRecording()
         }
         UIView.animate(withDuration: 0.16, animations: {
             self.panelContainer.alpha = 0
-            self.panelContainer.transform = CGAffineTransform(translationX: 0, y: 20)
+            self.panelContainer.transform = CGAffineTransform(translationX: 0, y: 18)
         }) { _ in
             self.backdropView.isHidden = true
             self.panelContainer.isHidden = true
             self.ownerWindow?.isPanelPresented = false
             let prefs = PreferenceManager.shared.preferences
-            self.orbContainer.isHidden = !(prefs.tweakEnabled && prefs.showFloatingButton)
+            self.setOrbVisible(prefs.tweakEnabled && prefs.showFloatingButton)
         }
     }
 
@@ -933,7 +1145,7 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
         if let file = file { displayPrompt = "[Tệp: \(file.name)] " + displayPrompt }
 
         appendLog(sender: "Bạn", text: displayPrompt.trimmingCharacters(in: .whitespaces), isUser: true)
-        setBusy(true, status: "Đang xử lý câu trả lời...")
+        setBusy(true, status: "Đang xử lý")
 
         DispatchQueue.global(qos: .userInitiated).async {
             let reply = SiriPlusEngine.runTextPrompt(text, imageData: img, fileAttachment: file)
@@ -945,7 +1157,7 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
 
     @objc private func attachPhotoTapped() {
         pickerSavesToHub = false
-        presentPhotoSourceSheet(title: "Đính kèm Ảnh")
+        presentPhotoSourceSheet(title: "Đính kèm ảnh")
     }
 
     @objc private func attachFileTapped() {
@@ -963,14 +1175,14 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
             picker.delegate = self
             self.present(picker, animated: true)
         })
-        sheet.addAction(UIAlertAction(title: "Lấy ảnh mới nhất / Ảnh chụp màn hình", style: .default) { _ in
-            self.setBusy(true, status: "Đang lấy ảnh mới nhất...")
+        sheet.addAction(UIAlertAction(title: "Lấy ảnh mới nhất", style: .default) { _ in
+            self.setBusy(true, status: "Đang lấy ảnh mới nhất")
             DispatchQueue.global(qos: .userInitiated).async {
                 let latest = SiriPlusFunctions.latestPhotoJPEGData()
                 DispatchQueue.main.async {
                     self.setBusy(false, status: self.idleStatusText())
                     guard let latest = latest else {
-                        self.appendLog(sender: "SiriPlus", text: "Không tìm thấy ảnh mới nhất trong thư viện máy.", isUser: false)
+                        self.appendLog(sender: "SiriPlus", text: "Không tìm thấy ảnh mới nhất trong thư viện.", isUser: false)
                         return
                     }
                     if self.pickerSavesToHub {
@@ -1004,13 +1216,13 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
         guard let provider = results.first?.itemProvider,
               provider.canLoadObject(ofClass: UIImage.self) else { return }
 
-        setBusy(true, status: "Đang xử lý ảnh...")
+        setBusy(true, status: "Đang xử lý ảnh")
         provider.loadObject(ofClass: UIImage.self) { object, _ in
             DispatchQueue.global(qos: .userInitiated).async {
                 guard let image = object as? UIImage,
                       let jpeg = SiriPlusFunctions.prepareImageJPEG(image) else {
                     DispatchQueue.main.async {
-                        self.setBusy(false, status: "Không đọc được ảnh đã chọn.")
+                        self.setBusy(false, status: "Không đọc được ảnh đã chọn")
                     }
                     return
                 }
@@ -1031,7 +1243,7 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         guard let url = urls.first else { return }
         let fname = url.lastPathComponent
-        setBusy(true, status: "Đang đọc tệp \(fname)...")
+        setBusy(true, status: "Đang đọc \(fname)")
         DispatchQueue.global(qos: .userInitiated).async {
             let ext = url.pathExtension.lowercased()
             if ["jpg", "jpeg", "png", "heic", "webp"].contains(ext),
@@ -1081,22 +1293,25 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
             attachmentBar.isHidden = true
             attachmentLabel.text = ""
         } else {
-            attachmentLabel.text = "Đính kèm: " + tags.joined(separator: " • ")
+            attachmentLabel.text = "Đính kèm: " + tags.joined(separator: " · ")
             attachmentBar.isHidden = false
         }
     }
 
-    // MARK: - Wideband 16kHz PCM WAV Voice Recording + RMS Normalization
+    // MARK: - Wideband 16kHz PCM WAV Voice Recording (Sheet Mic, Hold-to-Speak Orb, & Hey Siri Auto-VAD)
 
     @objc private func micTapped() {
         if isRecording {
             stopAndSendRecording()
         } else {
-            startRecording()
+            isOrbHandsFreeSession = false
+            autoStopOnSilence = false
+            voiceSourceLabel = ""
+            startRecording(handsFreeOrb: false)
         }
     }
 
-    private func startRecording() {
+    private func startRecording(handsFreeOrb: Bool, retryAttempt: Int = 0) {
         guard !isBusy else { return }
         VietnameseSpeaker.shared.stop()
         view.endEditing(true)
@@ -1120,22 +1335,40 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
             let recorder = try AVAudioRecorder(url: tempURL, settings: settings)
             recorder.isMeteringEnabled = true
             guard recorder.prepareToRecord(), recorder.record() else {
-                statusLabel.text = "Không thể khởi động micro."
+                if handsFreeOrb && retryAttempt < 2 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                        self?.startRecording(handsFreeOrb: handsFreeOrb, retryAttempt: retryAttempt + 1)
+                    }
+                    return
+                }
+                statusLabel.text = "Không thể khởi động micro"
+                if handsFreeOrb {
+                    showOrbStatusPill(text: "Không mở được micro", dotColor: recordRed, autoHideAfter: 2.2)
+                    UIView.animate(withDuration: 0.18) { self.orbContainer.transform = .identity }
+                    isOrbHandsFreeSession = false
+                }
                 return
             }
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+
+            if handsFreeOrb {
+                UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+            } else {
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            }
 
             self.audioRecorder = recorder
             self.recordingURL = tempURL
             self.isRecording = true
             self.recordingStartTime = Date()
+            self.heardSpeechInSession = false
+            self.silenceStartTime = nil
 
             self.micButton.backgroundColor = recordRed
             self.micButton.tintColor = .white
             self.micButton.setImage(UIImage(systemName: "stop.fill"), for: .normal)
             self.floatingOrb.setState(.listening)
             self.headerOrb.setState(.listening)
-            self.statusLabel.text = "Đang nghe Tiếng Việt 0:00 — chạm để gửi"
+            self.statusLabel.text = "Đang nghe 0:00 · Chạm để gửi"
 
             self.recordingMeterTimer?.invalidate()
             self.recordingMeterTimer = Timer.scheduledTimer(withTimeInterval: 0.06, repeats: true) { [weak self] _ in
@@ -1147,16 +1380,63 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
                 self.headerOrb.updateAudioLevel(linear)
                 self.waveformView.update(level: linear, active: true, color: self.listenAmber)
 
-                let elapsed = Int(Date().timeIntervalSince(self.recordingStartTime ?? Date()))
-                let mins = elapsed / 60
-                let secs = elapsed % 60
-                self.statusLabel.text = String(format: "Đang nghe Tiếng Việt %d:%02d — chạm để gửi", mins, secs)
-                if elapsed >= 45 {
+                let now = Date()
+                let elapsedSec = now.timeIntervalSince(self.recordingStartTime ?? now)
+                let elapsedInt = Int(elapsedSec)
+                let timeStr = String(format: "%d:%02d", elapsedInt / 60, elapsedInt % 60)
+                self.statusLabel.text = "Đang nghe \(timeStr) · Chạm để gửi"
+
+                if self.isOrbHandsFreeSession && self.ownerWindow?.isPanelPresented == false {
+                    let pillMsg = self.voiceSourceLabel.isEmpty
+                        ? "Đang nghe \(timeStr) · Chạm nút để gửi"
+                        : "\(self.voiceSourceLabel) \(timeStr) · Chạm để gửi"
+                    self.orbStatusLabel.text = pillMsg
+                    self.repositionOrbStatusPill()
+                }
+
+                // Smart Auto-Stop Silence VAD for hands-free "Hey Siri" invocations
+                if self.autoStopOnSilence && elapsedSec > 0.45 {
+                    if db > -36.0 {
+                        self.heardSpeechInSession = true
+                        self.silenceStartTime = nil
+                    } else if self.heardSpeechInSession && db < -42.0 {
+                        if let sStart = self.silenceStartTime {
+                            if now.timeIntervalSince(sStart) >= 1.4 {
+                                self.stopAndSendRecording()
+                                return
+                            }
+                        } else {
+                            self.silenceStartTime = now
+                        }
+                    } else if !self.heardSpeechInSession && elapsedSec >= 7.0 {
+                        self.cancelRecording()
+                        self.isOrbHandsFreeSession = false
+                        self.showOrbStatusPill(text: "Chưa nghe thấy giọng nói", dotColor: self.textMuted, autoHideAfter: 2.0)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.1) { [weak self] in
+                            let prefs = PreferenceManager.shared.preferences
+                            self?.setOrbVisible(prefs.tweakEnabled && prefs.showFloatingButton)
+                        }
+                        return
+                    }
+                }
+
+                if elapsedInt >= 45 {
                     self.stopAndSendRecording()
                 }
             }
         } catch {
+            if handsFreeOrb && retryAttempt < 2 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                    self?.startRecording(handsFreeOrb: handsFreeOrb, retryAttempt: retryAttempt + 1)
+                }
+                return
+            }
             statusLabel.text = "Lỗi micro: \(error.localizedDescription)"
+            if handsFreeOrb {
+                showOrbStatusPill(text: "Lỗi micro", dotColor: recordRed, autoHideAfter: 2.2)
+                UIView.animate(withDuration: 0.18) { self.orbContainer.transform = .identity }
+                isOrbHandsFreeSession = false
+            }
         }
     }
 
@@ -1167,19 +1447,27 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
         audioRecorder = nil
         isRecording = false
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        micButton.backgroundColor = accentViolet
-        micButton.tintColor = .white
+        micButton.backgroundColor = bgControl
+        micButton.tintColor = textPrimary
         micButton.setImage(UIImage(systemName: "mic.fill"), for: .normal)
         floatingOrb.setState(.idle)
         headerOrb.setState(.idle)
-        waveformView.update(level: 0.0, active: false, color: accentBlue)
+        waveformView.update(level: 0.0, active: false, color: textPrimary)
+        UIView.animate(withDuration: 0.18) {
+            self.orbContainer.transform = .identity
+        }
     }
 
     private func stopAndSendRecording() {
         guard isRecording else { return }
         isRecording = false
         micButton.isEnabled = false
-        statusLabel.text = "Đang xử lý âm thanh..."
+        statusLabel.text = "Đang xử lý âm thanh"
+        let wasHandsFree = isOrbHandsFreeSession
+
+        if wasHandsFree && ownerWindow?.isPanelPresented == false {
+            showOrbStatusPill(text: "Đang xử lý câu hỏi", dotColor: accentIce, autoHideAfter: nil)
+        }
 
         let fileURL = recordingURL
         recordingURL = nil
@@ -1197,12 +1485,20 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
             guard let url = fileURL,
                   let rawAudioData = try? Data(contentsOf: url),
                   rawAudioData.count > 4000 else {
-                self.statusLabel.text = "Đoạn ghi âm quá ngắn, vui lòng nói lại."
+                self.statusLabel.text = "Đoạn ghi âm quá ngắn"
+                if wasHandsFree && self.ownerWindow?.isPanelPresented == false {
+                    self.showOrbStatusPill(text: "Đoạn nói quá ngắn, thử lại", dotColor: self.textMuted, autoHideAfter: 2.2)
+                    self.isOrbHandsFreeSession = false
+                }
                 return
             }
 
             guard let cleanAudioData = SiriPlusFunctions.enhanceSpeechWAV(rawAudioData) else {
-                self.statusLabel.text = "Chưa nghe rõ giọng nói — hãy nói gần micro hơn một chút."
+                self.statusLabel.text = "Chưa nghe rõ giọng nói"
+                if wasHandsFree && self.ownerWindow?.isPanelPresented == false {
+                    self.showOrbStatusPill(text: "Chưa nghe rõ giọng nói", dotColor: self.textMuted, autoHideAfter: 2.2)
+                    self.isOrbHandsFreeSession = false
+                }
                 return
             }
 
@@ -1210,7 +1506,11 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
             let file = self.attachedFile
             self.clearAttachments()
 
-            self.setBusy(true, status: "Đang nhận diện giọng Tiếng Việt...")
+            self.setBusy(true, status: "Đang nhận diện Tiếng Việt")
+            if wasHandsFree && self.ownerWindow?.isPanelPresented == false {
+                self.showOrbStatusPill(text: "Đang hiểu câu hỏi", dotColor: self.accentIce, autoHideAfter: nil)
+            }
+
             DispatchQueue.global(qos: .userInitiated).async {
                 let outcome = SiriPlusEngine.runVietnameseVoice(audioData: cleanAudioData, imageData: img, fileAttachment: file)
                 DispatchQueue.main.async {
@@ -1231,8 +1531,14 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
         self.lastReplyText = reply
         self.appendLog(sender: "SiriPlus", text: reply, isUser: false)
         self.setBusy(false, status: self.idleStatusText())
-        if PreferenceManager.shared.preferences.vietnameseVoice {
+
+        let wantsVoice = PreferenceManager.shared.preferences.vietnameseVoice || isOrbHandsFreeSession
+        if wantsVoice {
             VietnameseSpeaker.shared.speak(reply)
+        } else if isOrbHandsFreeSession && ownerWindow?.isPanelPresented == false {
+            let shortPreview = String(reply.prefix(54))
+            showOrbStatusPill(text: shortPreview, dotColor: accentIce, autoHideAfter: 4.5)
+            isOrbHandsFreeSession = false
         }
     }
 
@@ -1252,7 +1558,7 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
         VietnameseSpeaker.shared.stop()
         transcriptLog.setAttributedString(NSAttributedString(string: ""))
         chatTextView.attributedText = transcriptLog
-        appendLog(sender: "SiriPlus", text: "Lịch sử trò chuyện đã được làm mới. Các ảnh và tệp trong Kho Dữ Liệu Cá Nhân vẫn được giữ nguyên.", isUser: false)
+        appendLog(sender: "SiriPlus", text: "Đã làm mới lịch sử trò chuyện. Dữ liệu trong Kho dữ liệu cá nhân vẫn được giữ nguyên.", isUser: false)
     }
 
     private func setBusy(_ busy: Bool, status: String) {
@@ -1274,7 +1580,7 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
         if saved.isEmpty {
             appendLog(
                 sender: "SiriPlus",
-                text: "Xin chào! Mình là SiriPlus. Bạn có thể bấm nút micro để nói Tiếng Việt, hoặc sang mục Kho Dữ Liệu để nạp ảnh, tệp TXT, PDF vào bộ não riêng cho mình ghi nhớ và trả lời chính xác nhé.",
+                text: "Sẵn sàng hỗ trợ. Nhấn giữ nút nổi để nói câu hỏi trực tiếp, hoặc chuyển sang Kho dữ liệu để nạp ảnh và tệp TXT, PDF.",
                 isUser: false
             )
         } else {
@@ -1288,13 +1594,20 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
         if transcriptLog.length > 0 {
             transcriptLog.append(NSAttributedString(string: "\n\n"))
         }
+        let senderPara = NSMutableParagraphStyle()
+        senderPara.paragraphSpacing = 3
+        let bodyPara = NSMutableParagraphStyle()
+        bodyPara.lineSpacing = 3
+
         let senderAttr: [NSAttributedString.Key: Any] = [
-            .font: UIFont.systemFont(ofSize: 12, weight: .semibold),
-            .foregroundColor: isUser ? textSecondary : accentBlue
+            .font: UIFont.systemFont(ofSize: 12, weight: .medium),
+            .foregroundColor: isUser ? textMuted : accentIce,
+            .paragraphStyle: senderPara
         ]
         let bodyAttr: [NSAttributedString.Key: Any] = [
             .font: UIFont.systemFont(ofSize: 14, weight: .regular),
-            .foregroundColor: textPrimary
+            .foregroundColor: isUser ? textSecondary : textPrimary,
+            .paragraphStyle: bodyPara
         ]
         transcriptLog.append(NSAttributedString(string: "\(sender)\n", attributes: senderAttr))
         transcriptLog.append(NSAttributedString(string: text, attributes: bodyAttr))

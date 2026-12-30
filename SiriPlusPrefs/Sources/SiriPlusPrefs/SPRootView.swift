@@ -42,16 +42,31 @@ struct SPRootView: View {
                         }
                     }
 
-                    // 2. Nút trợ lý nổi
-                    SPToggleView(isOn: $preferences.showFloatingButton) {
-                        HStack {
-                            Image(systemName: "waveform.circle")
-                            Text("Hiển thị nút trợ lý nổi trên màn hình")
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            Image(systemName: preferences.showFloatingButton ? "checkmark.circle" : "xmark.circle")
-                                .foregroundColor(preferences.showFloatingButton ? .green : .red)
+                    // 2. Nút trợ lý nổi & Giữ để nói
+                    VStack(alignment: .leading, spacing: 8) {
+                        Toggle(isOn: $preferences.showFloatingButton) {
+                            HStack {
+                                Image(systemName: "waveform.circle")
+                                Text("Hiển thị nút trợ lý nổi trên màn hình")
+                            }
                         }
+                        Text("Nhấn giữ nút nổi để nói câu hỏi trực tiếp, chạm 1 lần vào nút để gửi cho AI xử lý và đọc câu trả lời.")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+
+                        Divider()
+
+                        Toggle(isOn: $preferences.heySiriVietnameseBridge) {
+                            HStack {
+                                Image(systemName: "mic.badge.plus")
+                                Text("Chuyển \"Hey Siri\" sang Tiếng Việt")
+                            }
+                        }
+                        Text("Khi bạn gọi \"Hey Siri\" trên iOS 15, SiriPlus sẽ tự tắt Siri tiếng Anh và mở ngay micro nhận diện Tiếng Việt chuẩn (tự gửi khi ngừng nói hoặc chạm nút nổi).")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
                     }
+                    .modifier(SPElementStyle())
 
                     // 3. Kho Dữ Liệu Cá Nhân — Bộ não trí tuệ riêng của AI
                     VStack(alignment: .leading, spacing: 10) {
