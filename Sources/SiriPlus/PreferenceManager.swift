@@ -5,11 +5,25 @@ final class PreferenceManager {
     static let shared = PreferenceManager()
 
     let preferencesFilePath: String
-    var preferences: Settings
+    private let lock = NSLock()
+    private var _preferences: Settings
+
+    var preferences: Settings {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return _preferences
+        }
+        set {
+            lock.lock()
+            _preferences = newValue
+            lock.unlock()
+        }
+    }
 
     private init() {
         self.preferencesFilePath = ObjCBridge.getRootPath("/var/mobile/Library/Preferences/com.uckermark.siriplus.plist")
-        self.preferences = Settings()
+        self._preferences = Settings()
     }
 
     func updatePreferences() {

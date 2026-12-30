@@ -1,5 +1,13 @@
 import UIKit
 
+private final class WeakDisplayLinkProxy: NSObject {
+    weak var target: ArcReactorView?
+    init(target: ArcReactorView) { self.target = target }
+    @objc func tick(_ link: CADisplayLink) {
+        target?.onDisplayTick(link)
+    }
+}
+
 enum ArcReactorState: Equatable {
     case idle
     case listening
@@ -109,6 +117,15 @@ final class ArcReactorView: UIView {
         applyVisualFrame(fast: 0.0, flash: 0.0)
     }
 
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil {
+            stopDisplayLink()
+        } else if reactorState != .idle {
+            startDisplayLink()
+        }
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         rebuildIronMan3Geometry()
@@ -143,8 +160,9 @@ final class ArcReactorView: UIView {
     // MARK: - 60 FPS Voice-Reactive Loop & Syllable Onset Detector
 
     private func startDisplayLink() {
-        guard displayLink == nil else { return }
-        let link = CADisplayLink(target: self, selector: #selector(onDisplayTick(_:)))
+        guard displayLink == nil, window != nil else { return }
+        let proxy = WeakDisplayLinkProxy(target: self)
+        let link = CADisplayLink(target: proxy, selector: #selector(WeakDisplayLinkProxy.tick(_:)))
         link.add(to: .main, forMode: .common)
         displayLink = link
     }
@@ -154,7 +172,7 @@ final class ArcReactorView: UIView {
         displayLink = nil
     }
 
-    @objc private func onDisplayTick(_ link: CADisplayLink) {
+    fileprivate func onDisplayTick(_ link: CADisplayLink) {
         let dt = CGFloat(min(0.05, max(0.008, link.targetTimestamp - link.timestamp)))
         phaseClock += dt
 

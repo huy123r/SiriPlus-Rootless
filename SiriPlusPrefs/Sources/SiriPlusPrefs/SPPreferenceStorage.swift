@@ -95,7 +95,7 @@ final class SPPreferenceStorage: ObservableObject {
     private var cancellables: Set<AnyCancellable> = []
 
     init() {
-        // Migrate legacy single `apiKey` into the active provider's dedicated slot once
+        // Migrate legacy single `apiKey` into the active provider's dedicated slot once, then clear legacy slot
         let legacy = self.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         if !legacy.isEmpty {
             switch self.selectedAI {
@@ -106,6 +106,7 @@ final class SPPreferenceStorage: ObservableObject {
             case "Custom": if self.customApiKey.isEmpty { self.customApiKey = legacy }
             default: break
             }
+            self.apiKey = ""
         }
 
         self.objectWillChange

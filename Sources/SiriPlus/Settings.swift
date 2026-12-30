@@ -130,8 +130,9 @@ struct Settings {
         if !dedicated.isEmpty {
             return dedicated
         }
-        // Only fall back to legacy apiKey when checking the currently active provider
-        return (target == selectedAI) ? apiKey : ""
+        // Only fall back to legacy apiKey on a fresh upgrade where no per-provider key has been saved yet
+        let hasAnyDedicated = !geminiApiKey.isEmpty || !groqApiKey.isEmpty || !openRouterApiKey.isEmpty || !chatGPTApiKey.isEmpty || !customApiKey.isEmpty
+        return (!hasAnyDedicated && target == selectedAI) ? apiKey : ""
     }
 
     private static func vietnameseWeekday(for date: Date) -> String {

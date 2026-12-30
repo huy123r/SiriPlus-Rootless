@@ -46,6 +46,7 @@ final class SiriPlus: Tweak {
             center,
             observer,
             { _, _, _, _, _ in
+                guard Bundle.main.bundleIdentifier == "com.apple.springboard" else { return }
                 DispatchQueue.main.async {
                     SiriPlusOverlayManager.shared.openAssistantPanel()
                 }
@@ -195,14 +196,23 @@ enum SiriPlusEngine {
     }
 
     static func requestVisionCompletion(prompt: String, imageData: Data) throws -> AICompletionResult {
-        let activeBackend = PreferenceManager.shared.preferences.getModel()
+        let settings = PreferenceManager.shared.preferences
+        let activeBackend = settings.getModel()
         switch activeBackend {
         case "Gemini":
             return try GeminiAPI.shared.getMultimodalCompletion(prompt: prompt, imageData: imageData, allowFunctions: false)
         case "Managed":
             throw LLMAPIError(file: "SiriPlus/Tweak.x.swift", description: "Chế độ Managed không hỗ trợ đọc ảnh. Hãy chọn Gemini (Free), Groq (Free) hoặc OpenRouter.")
         default:
-            return try ChatGPTAPI.shared.getVisionCompletion(prompt: prompt, imageData: imageData)
+            do {
+                return try ChatGPTAPI.shared.getVisionCompletion(prompt: prompt, imageData: imageData)
+            } catch {
+                // If Groq/OpenRouter vision fails and user also saved a Gemini key, fall back seamlessly to Gemini Vision
+                if !settings.apiKey(for: "Gemini").isEmpty {
+                    return try GeminiAPI.shared.getMultimodalCompletion(prompt: prompt, imageData: imageData, allowFunctions: false)
+                }
+                throw error
+            }
         }
     }
 
@@ -462,6 +472,10 @@ class AFConnectionHook: ClassHook<AFConnection> {
         VietnameseSpeaker.shared.stop()
         DispatchQueue.global(qos: .userInitiated).async {
             let cleaned = stripWakeWord(from: text)
+            guard !cleaned.isEmpty else {
+                self.pushResponse(text: "Thưa ngài, tôi đang lắng nghe.")
+                return
+            }
             let reply = SiriPlusEngine.runTextPrompt(cleaned)
             self.pushResponse(text: reply)
         }

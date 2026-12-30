@@ -152,7 +152,7 @@ enum SiriPlusFunctions {
             accessError = error
             semaphore.signal()
         }
-        _ = semaphore.wait(timeout: .distantFuture)
+        _ = semaphore.wait(timeout: .now() + 30.0)
 
         guard grantedAccess else {
             throw CalendarError.accessDenied(accessError?.localizedDescription ?? "permission not granted")
@@ -624,10 +624,11 @@ enum SiriPlusFunctions {
         let trimmed = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
         let fm = FileManager.default
 
-        // Direct path inside /var/mobile or /tmp
-        if trimmed.hasPrefix("/var/mobile/") || trimmed.hasPrefix("/tmp/") {
-            if fm.fileExists(atPath: trimmed) {
-                return readFileContent(at: URL(fileURLWithPath: trimmed))
+        // Direct path inside /var/mobile or /tmp (standardized to block '..' traversal)
+        if trimmed.hasPrefix("/") {
+            let stdPath = URL(fileURLWithPath: trimmed).standardizedFileURL.path
+            if (stdPath.hasPrefix("/var/mobile/") || stdPath.hasPrefix("/tmp/")) && fm.fileExists(atPath: stdPath) {
+                return readFileContent(at: URL(fileURLWithPath: stdPath))
             }
         }
 

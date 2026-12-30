@@ -38,6 +38,24 @@ final class JarvisBrain {
     private(set) var items: [JarvisBrainItem] = []
     private(set) var history: [JarvisHistoryTurn] = []
 
+    var memoriesSnapshot: [JarvisMemoryFact] {
+        lock.lock()
+        defer { lock.unlock() }
+        return memories
+    }
+
+    var itemsSnapshot: [JarvisBrainItem] {
+        lock.lock()
+        defer { lock.unlock() }
+        return items
+    }
+
+    var historySnapshot: [JarvisHistoryTurn] {
+        lock.lock()
+        defer { lock.unlock() }
+        return history
+    }
+
     private init() {
         let rootPath = ObjCBridge.getRootPath("/var/mobile/Library/Preferences/SiriPlusBrain")
         self.baseDir = URL(fileURLWithPath: rootPath, isDirectory: true)

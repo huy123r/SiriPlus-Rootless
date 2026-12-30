@@ -133,4 +133,21 @@ extern CFTypeRef _Nullable MGCopyAnswer(CFStringRef property) __attribute__((wea
     return NO;
 }
 
++ (BOOL)runSafely:(void (NS_NOESCAPE ^)(void))block error:(NSError * _Nullable * _Nullable)error {
+    @try {
+        if (block) {
+            block();
+        }
+        return YES;
+    } @catch (NSException *exception) {
+        if (error) {
+            NSString *reason = exception.reason ?: exception.name ?: @"Objective-C exception";
+            *error = [NSError errorWithDomain:@"com.uckermark.siriplus.objc"
+                                         code:1
+                                     userInfo:@{NSLocalizedDescriptionKey: reason}];
+        }
+        return NO;
+    }
+}
+
 @end

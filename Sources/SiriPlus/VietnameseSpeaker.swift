@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import SiriPlusC
 
 final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
     static let shared = VietnameseSpeaker()
@@ -274,32 +275,38 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
                 newEngine.attach(eq)
 
                 // Every node shares exact canonical Stereo 44.1kHz Float32 format (zero iOS 15 CoreAudio mismatch!)
-                newEngine.connect(player, to: timePitch, format: stereoFormat)
-                newEngine.connect(timePitch, to: eq, format: stereoFormat)
-                newEngine.connect(eq, to: newEngine.mainMixerNode, format: stereoFormat)
+                var objcErr: NSError?
+                let graphOK = ObjCBridge.runSafely({
+                    newEngine.connect(player, to: timePitch, format: stereoFormat)
+                    newEngine.connect(timePitch, to: eq, format: stereoFormat)
+                    newEngine.connect(eq, to: newEngine.mainMixerNode, format: stereoFormat)
 
-                let tapFormat = newEngine.mainMixerNode.outputFormat(forBus: 0)
-                if tapFormat.channelCount > 0 && tapFormat.sampleRate > 0 {
-                    newEngine.mainMixerNode.installTap(onBus: 0, bufferSize: 1024, format: tapFormat) { [weak self] buffer, _ in
-                        guard let channelData = buffer.floatChannelData?[0] else { return }
-                        let frameLen = Int(buffer.frameLength)
-                        guard frameLen > 0 else { return }
-                        var sumSq: Float = 0
-                        var idx = 0
-                        while idx < frameLen {
-                            let s = channelData[idx]
-                            sumSq += s * s
-                            idx += 2
-                        }
-                        let rms = sqrt(sumSq / Float(max(1, frameLen / 2)))
-                        let normalized = min(1.0, max(0.0, rms * 5.8))
-                        DispatchQueue.main.async {
-                            self?.onAudioLevelChanged?(normalized)
+                    // Pass format: nil so CoreAudio uses the mixer's native hardware format (never throws NSException on iOS 15)
+                    if newEngine.outputNode.outputFormat(forBus: 0).sampleRate > 0 {
+                        newEngine.mainMixerNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
+                            guard let channelData = buffer.floatChannelData?[0] else { return }
+                            let frameLen = Int(buffer.frameLength)
+                            guard frameLen > 0 else { return }
+                            var sumSq: Float = 0
+                            var idx = 0
+                            while idx < frameLen {
+                                let s = channelData[idx]
+                                sumSq += s * s
+                                idx += 2
+                            }
+                            let rms = sqrt(sumSq / Float(max(1, frameLen / 2)))
+                            let normalized = min(1.0, max(0.0, rms * 5.8))
+                            DispatchQueue.main.async {
+                                self?.onAudioLevelChanged?(normalized)
+                            }
                         }
                     }
+                    newEngine.prepare()
+                }, error: &objcErr)
+                guard graphOK else {
+                    throw objcErr ?? NSError(domain: "SiriPlusDSP", code: 2, userInfo: [NSLocalizedDescriptionKey: "Audio graph NSException"])
                 }
 
-                newEngine.prepare()
                 try newEngine.start()
                 self.engine = newEngine
                 self.playerNode = player
@@ -322,8 +329,10 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
         }
 
         DispatchQueue.main.async {
-            self.teardownEngine()
-            self.onAudioLevelChanged?(0.0)
+            if self.isCurrent(expectedGen) {
+                self.teardownEngine()
+                self.onAudioLevelChanged?(0.0)
+            }
         }
 
         lock.lock()
@@ -386,11 +395,13 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
         }
 
         DispatchQueue.main.async {
-            self.meterTimer?.invalidate()
-            self.meterTimer = nil
-            self.audioPlayer?.stop()
-            self.audioPlayer = nil
-            self.onAudioLevelChanged?(0.0)
+            if self.isCurrent(expectedGen) {
+                self.meterTimer?.invalidate()
+                self.meterTimer = nil
+                self.audioPlayer?.stop()
+                self.audioPlayer = nil
+                self.onAudioLevelChanged?(0.0)
+            }
         }
 
         lock.lock()
@@ -604,12 +615,16 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
     // MARK: - Helpers
 
     private func setOnlineSpeaking(_ speaking: Bool, generation expectedGen: Int) {
+        var shouldNotify = false
         lock.lock()
         if generation == expectedGen {
             isPlayingOnlineAudio = speaking
+            shouldNotify = true
         }
         lock.unlock()
+        guard shouldNotify else { return }
         DispatchQueue.main.async {
+            guard self.isCurrent(expectedGen) else { return }
             self.onSpeakingStateChanged?(speaking)
             if !speaking {
                 self.onAudioLevelChanged?(0.0)

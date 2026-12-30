@@ -133,7 +133,7 @@ final class SiriPlusOverlayManager {
     private init() {}
 
     func installIfNeeded() {
-        DispatchQueue.main.async {
+        let work = {
             guard self.overlayWindow == nil else {
                 self.refreshVisibility()
                 return
@@ -157,7 +157,12 @@ final class SiriPlusOverlayManager {
             self.overlayWindow = window
             self.rootVC = hostVC
             self.refreshVisibility()
-            NSLog("[SiriPlus] J.A.R.V.I.S. Mark VI HUD overlay installed")
+            NSLog("[SiriPlus] J.A.R.V.I.S. Mark XLII HUD overlay installed")
+        }
+        if Thread.isMainThread {
+            work()
+        } else {
+            DispatchQueue.main.async(execute: work)
         }
     }
 
@@ -261,6 +266,8 @@ private final class JarvisHUDHostController: UIViewController, UITextFieldDelega
     private var attachedFile: (name: String, content: String)?
     private var lastReplyText: String = ""
     private let transcriptLog = NSMutableAttributedString()
+    private var brainItems: [JarvisBrainItem] = []
+    private var brainMemories: [JarvisMemoryFact] = []
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -314,7 +321,7 @@ private final class JarvisHUDHostController: UIViewController, UITextFieldDelega
 
     private func idleStatusText() -> String {
         let model = PreferenceManager.shared.preferences.getModel()
-        let count = JarvisBrain.shared.items.count + JarvisBrain.shared.memories.count
+        let count = JarvisBrain.shared.itemsSnapshot.count + JarvisBrain.shared.memoriesSnapshot.count
         return "\(model) • \(count) mục trí nhớ"
     }
 
@@ -722,8 +729,10 @@ private final class JarvisHUDHostController: UIViewController, UITextFieldDelega
 
     private func refreshBrainTable() {
         JarvisBrain.shared.reload()
+        brainItems = JarvisBrain.shared.itemsSnapshot
+        brainMemories = JarvisBrain.shared.memoriesSnapshot
         brainTableView.reloadData()
-        let isEmpty = JarvisBrain.shared.items.isEmpty && JarvisBrain.shared.memories.isEmpty
+        let isEmpty = brainItems.isEmpty && brainMemories.isEmpty
         brainEmptyLabel.isHidden = !isEmpty
         statusLabel.text = idleStatusText()
     }
@@ -736,9 +745,9 @@ private final class JarvisHUDHostController: UIViewController, UITextFieldDelega
 
     func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
         if section == 0 {
-            return JarvisBrain.shared.items.isEmpty ? nil : "Ảnh & Tệp đã lưu (\(JarvisBrain.shared.items.count))"
+            return brainItems.isEmpty ? nil : "Ảnh & Tệp đã lưu (\(brainItems.count))"
         }
-        return JarvisBrain.shared.memories.isEmpty ? nil : "Ghi nhớ về ngài (\(JarvisBrain.shared.memories.count))"
+        return brainMemories.isEmpty ? nil : "Ghi nhớ về ngài (\(brainMemories.count))"
     }
 
     func tableView(_ tableView: UITableView, willDisplayHeaderView view: UIView, forSection section: Int) {
@@ -750,7 +759,7 @@ private final class JarvisHUDHostController: UIViewController, UITextFieldDelega
     }
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        return section == 0 ? JarvisBrain.shared.items.count : JarvisBrain.shared.memories.count
+        return section == 0 ? brainItems.count : brainMemories.count
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
@@ -766,14 +775,14 @@ private final class JarvisHUDHostController: UIViewController, UITextFieldDelega
 
         let iconCfg = UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
         if indexPath.section == 0 {
-            let item = JarvisBrain.shared.items[indexPath.row]
+            let item = brainItems[indexPath.row]
             let iconName = (item.kind == "image") ? "photo" : "doc.text"
             cell.imageView?.image = UIImage(systemName: iconName, withConfiguration: iconCfg)
             cell.imageView?.tintColor = arcCyan
             cell.textLabel?.text = item.title
             cell.detailTextLabel?.text = item.summary
         } else {
-            let fact = JarvisBrain.shared.memories[indexPath.row]
+            let fact = brainMemories[indexPath.row]
             cell.imageView?.image = UIImage(systemName: "bookmark", withConfiguration: iconCfg)
             cell.imageView?.tintColor = textSecondary
             cell.textLabel?.text = fact.fact
@@ -784,7 +793,8 @@ private final class JarvisHUDHostController: UIViewController, UITextFieldDelega
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         if indexPath.section == 0 {
-            let item = JarvisBrain.shared.items[indexPath.row]
+            guard indexPath.row < brainItems.count else { return }
+            let item = brainItems[indexPath.row]
             let alert = UIAlertController(title: item.title, message: String(item.extractedContent.prefix(600)), preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: "Phân tích ngay", style: .default) { _ in
                 self.tabControl.selectedSegmentIndex = 0
@@ -798,7 +808,8 @@ private final class JarvisHUDHostController: UIViewController, UITextFieldDelega
             alert.addAction(UIAlertAction(title: "Đóng", style: .cancel))
             present(alert, animated: true)
         } else {
-            let fact = JarvisBrain.shared.memories[indexPath.row]
+            guard indexPath.row < brainMemories.count else { return }
+            let fact = brainMemories[indexPath.row]
             let alert = UIAlertController(title: "Ghi nhớ dài hạn", message: fact.fact, preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: "Xóa ghi nhớ", style: .destructive) { _ in
                 JarvisBrain.shared.removeFact(id: fact.id)
@@ -1188,6 +1199,7 @@ private final class JarvisHUDHostController: UIViewController, UITextFieldDelega
         audioRecorder?.stop()
         audioRecorder = nil
         isRecording = false
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         micButton.backgroundColor = arcCyan
         micButton.tintColor = bgChassis
         micButton.setImage(UIImage(systemName: "mic.fill"), for: .normal)
@@ -1199,7 +1211,14 @@ private final class JarvisHUDHostController: UIViewController, UITextFieldDelega
     private func stopAndSendRecording() {
         guard isRecording else { return }
         let fileURL = recordingURL
+        recordingURL = nil
         cancelRecording()
+
+        defer {
+            if let url = fileURL {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
 
         guard let url = fileURL,
               let audioData = try? Data(contentsOf: url),
@@ -1271,7 +1290,7 @@ private final class JarvisHUDHostController: UIViewController, UITextFieldDelega
     }
 
     private func loadPersistedConversationPreview() {
-        let saved = JarvisBrain.shared.history.suffix(6)
+        let saved = JarvisBrain.shared.historySnapshot.suffix(6)
         if saved.isEmpty {
             appendLog(
                 sender: "J.A.R.V.I.S.",

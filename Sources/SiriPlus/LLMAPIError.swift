@@ -34,7 +34,11 @@ extension URLSession {
             semaphore.signal()
         }
         task.resume()
-        _ = semaphore.wait(timeout: .distantFuture)
+        let maxWait = max(15.0, (request.timeoutInterval > 0 ? request.timeoutInterval : 30.0) + 5.0)
+        if semaphore.wait(timeout: .now() + maxWait) == .timedOut {
+            task.cancel()
+            return (nil, nil, NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut, userInfo: [NSLocalizedDescriptionKey: "Hết thời gian kết nối máy chủ."]))
+        }
 
         return (data, response, error)
     }

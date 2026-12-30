@@ -3,13 +3,18 @@ import Foundation
 final class GeminiAPI {
     static let shared = GeminiAPI()
 
+    private let lock = NSLock()
     var chat: [[String: Any]] = []
     private var activeModel: String = ""
+    private var resetEpoch: Int = 0
 
     private init() {}
 
     func resetChat() {
+        lock.lock()
         chat.removeAll()
+        resetEpoch += 1
+        lock.unlock()
     }
 
     func getCompletion(message: String, role: String = "user", allowFunctions: Bool = true) throws -> AICompletionResult {
@@ -88,11 +93,6 @@ final class GeminiAPI {
         }
 
         let modelName = settings.geminiModel
-        if activeModel != modelName {
-            resetChat()
-            activeModel = modelName
-        }
-
         let encodedModel = modelName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? modelName
         let encodedKey = activeKey.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? activeKey
         let urlString = "https://generativelanguage.googleapis.com/v1beta/models/\(encodedModel):generateContent?key=\(encodedKey)"
@@ -101,34 +101,36 @@ final class GeminiAPI {
         }
 
         let normalizedRole = (role == "model" || role == "assistant") ? "model" : "user"
-        let previousChatCount = chat.count
 
-        // Build request contents: lightweight history + full multimodal current turn
+        // Snapshot history under lock; only commit after HTTP succeeds
+        lock.lock()
+        if activeModel != modelName {
+            chat.removeAll()
+            activeModel = modelName
+            resetEpoch += 1
+        }
+        let epoch = resetEpoch
         var requestContents = chat
+        var needsFiller = false
         if let lastRole = requestContents.last?["role"] as? String, lastRole == normalizedRole {
-            let filler: [String: Any] = [
+            needsFiller = true
+            requestContents.append([
                 "role": (normalizedRole == "user") ? "model" : "user",
                 "parts": [["text": "OK"]]
-            ]
-            requestContents.append(filler)
-            chat.append(filler)
+            ])
         }
         requestContents.append([
             "role": normalizedRole,
             "parts": requestParts
         ])
-        chat.append([
-            "role": normalizedRole,
-            "parts": [["text": historyText]]
-        ])
-
-        if !isValidChat() {
-            chat = Array(chat.suffix(1))
+        if !isValidChatSequence(requestContents) {
             requestContents = [[
                 "role": normalizedRole,
                 "parts": requestParts
             ]]
+            needsFiller = false
         }
+        lock.unlock()
 
         let systemPrompt = settings.systemPrompt(includeDeviceTools: true)
         var body: [String: Any] = [
@@ -166,36 +168,30 @@ final class GeminiAPI {
 
         let (data, response, requestError) = URLSession.shared.synchronousDataTask(with: request)
         if let requestError = requestError {
-            rollbackChat(to: previousChatCount)
             throw LLMAPIError(file: "SiriPlus/Gemini.swift", description: "Lỗi kết nối: \(requestError.localizedDescription)")
         }
 
         guard let data = data else {
-            rollbackChat(to: previousChatCount)
             throw LLMAPIError(file: "SiriPlus/Gemini.swift", description: "Phản hồi trống từ Gemini")
         }
 
         let httpStatus = (response as? HTTPURLResponse)?.statusCode ?? 200
         guard let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any] else {
-            rollbackChat(to: previousChatCount)
             throw LLMAPIError(file: "SiriPlus/Gemini.swift", description: "Phản hồi không hợp lệ (HTTP \(httpStatus))")
         }
 
         if let errorObj = json["error"] as? [String: Any],
            let errorMsg = errorObj["message"] as? String {
-            rollbackChat(to: previousChatCount)
             throw LLMAPIError(file: "SiriPlus/Gemini.swift", description: errorMsg)
         }
 
         if let promptFeedback = json["promptFeedback"] as? [String: Any],
            let blockReason = promptFeedback["blockReason"] as? String {
-            rollbackChat(to: previousChatCount)
             throw LLMAPIError(file: "SiriPlus/Gemini.swift", description: "Phản hồi bị chặn do \(blockReason). Vui lòng thử lại.")
         }
 
         guard let candidates = json["candidates"] as? [[String: Any]],
               let candidate = candidates.first else {
-            rollbackChat(to: previousChatCount)
             throw LLMAPIError(file: "SiriPlus/Gemini.swift", description: "Không nhận được câu trả lời từ Gemini")
         }
 
@@ -204,13 +200,10 @@ final class GeminiAPI {
             case "STOP", "MAX_TOKENS":
                 break
             case "RECITATION":
-                rollbackChat(to: previousChatCount)
                 throw LLMAPIError(file: "SiriPlus/Gemini.swift", description: "Phản hồi bị chặn vì bản quyền trích dẫn.")
             case "SAFETY":
-                rollbackChat(to: previousChatCount)
                 throw LLMAPIError(file: "SiriPlus/Gemini.swift", description: "Yêu cầu bị chặn vì bộ lọc an toàn.")
             case "OTHER":
-                rollbackChat(to: previousChatCount)
                 throw LLMAPIError(file: "SiriPlus/Gemini.swift", description: "Yêu cầu không thể xử lý, hãy thử diễn đạt lại.")
             default:
                 break
@@ -220,8 +213,31 @@ final class GeminiAPI {
         guard let content = candidate["content"] as? [String: Any],
               let parts = content["parts"] as? [[String: Any]],
               !parts.isEmpty else {
-            rollbackChat(to: previousChatCount)
             throw LLMAPIError(file: "SiriPlus/Gemini.swift", description: "Không thể đọc nội dung trả lời từ Gemini")
+        }
+
+        func commitTurn(modelReply: String) {
+            lock.lock()
+            defer { lock.unlock() }
+            guard resetEpoch == epoch else { return }
+            if needsFiller {
+                chat.append([
+                    "role": (normalizedRole == "user") ? "model" : "user",
+                    "parts": [["text": "OK"]]
+                ])
+            }
+            chat.append([
+                "role": normalizedRole,
+                "parts": [["text": historyText]]
+            ])
+            chat.append([
+                "role": "model",
+                "parts": [["text": modelReply]]
+            ])
+            if !isValidChatSequence(chat) {
+                chat = Array(chat.suffix(2))
+            }
+            trimContext(maxTokens: settings.contextLength)
         }
 
         var collectedText: [String] = []
@@ -233,11 +249,7 @@ final class GeminiAPI {
             if let functionCall = part["functionCall"] as? [String: Any],
                let name = functionCall["name"] as? String {
                 let args = functionCall["args"] as? [String: Any] ?? [:]
-                chat.append([
-                    "role": "model",
-                    "parts": [["text": "Calling function \(name)"]]
-                ])
-                trimContext(maxTokens: settings.contextLength)
+                commitTurn(modelReply: "Calling function \(name)")
                 return AICompletionResult(text: nil, functionName: name, functionArguments: args)
             }
             if let text = part["text"] as? String {
@@ -251,27 +263,16 @@ final class GeminiAPI {
             .trimmingCharacters(in: .whitespacesAndNewlines)
 
         if !finalText.isEmpty {
-            chat.append([
-                "role": "model",
-                "parts": [["text": finalText]]
-            ])
-            trimContext(maxTokens: settings.contextLength)
+            commitTurn(modelReply: finalText)
             return AICompletionResult(text: finalText, functionName: nil, functionArguments: nil)
         }
 
-        rollbackChat(to: previousChatCount)
         throw LLMAPIError(file: "SiriPlus/Gemini.swift", description: "Không nhận được văn bản trả lời")
     }
 
-    private func rollbackChat(to count: Int) {
-        if chat.count > count {
-            chat.removeLast(chat.count - count)
-        }
-    }
-
-    private func isValidChat() -> Bool {
+    private func isValidChatSequence(_ messages: [[String: Any]]) -> Bool {
         var expectedRole = "user"
-        for message in chat {
+        for message in messages {
             guard let role = message["role"] as? String, role == expectedRole else {
                 return false
             }

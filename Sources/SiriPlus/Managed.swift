@@ -4,13 +4,18 @@ import SiriPlusC
 final class ManagedAPI {
     static let shared = ManagedAPI()
 
+    private let lock = NSLock()
     private let baseURL = "https://siriplus.uckermark.dev/completion"
     var chat: [[String: Any]] = []
+    private var resetEpoch: Int = 0
 
     private init() {}
 
     func resetChat() {
+        lock.lock()
         chat.removeAll()
+        resetEpoch += 1
+        lock.unlock()
     }
 
     private func deviceModelIdentifier() -> String? {
@@ -36,26 +41,30 @@ final class ManagedAPI {
         }
 
         let settings = PreferenceManager.shared.preferences
-        let previousCount = chat.count
+        let normalizedRole = (role == "model" || role == "assistant") ? "model" : "user"
 
-        if chat.isEmpty {
-            chat.append([
+        lock.lock()
+        let epoch = resetEpoch
+        var requestContents = chat
+        let wasEmpty = requestContents.isEmpty
+        if wasEmpty {
+            requestContents.append([
                 "role": "user",
                 "parts": [["text": settings.systemPrompt(includeDeviceTools: false)]]
             ])
-            chat.append([
+            requestContents.append([
                 "role": "model",
                 "parts": [["text": "Okay, I will try my best!"]]
             ])
         }
-
-        chat.append([
-            "role": (role == "model" || role == "assistant") ? "model" : "user",
+        requestContents.append([
+            "role": normalizedRole,
             "parts": [["text": message]]
         ])
+        lock.unlock()
 
         var body: [String: Any] = [
-            "contents": chat,
+            "contents": requestContents,
             "generation_config": [
                 "temperature": settings.temperature
             ]
@@ -79,31 +88,26 @@ final class ManagedAPI {
 
         let (data, _, requestError) = URLSession.shared.synchronousDataTask(with: request)
         if let requestError = requestError {
-            if chat.count > previousCount { chat.removeLast(chat.count - previousCount) }
             throw LLMAPIError(file: "SiriPlus/Managed.swift", description: "Unexpected error: \(requestError.localizedDescription)")
         }
 
         guard let data = data,
               let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any] else {
-            if chat.count > previousCount { chat.removeLast(chat.count - previousCount) }
             throw LLMAPIError(file: "SiriPlus/Managed.swift", description: "Invalid response format")
         }
 
         if let errorObj = json["error"] as? [String: Any],
            let errorMsg = errorObj["message"] as? String {
-            if chat.count > previousCount { chat.removeLast(chat.count - previousCount) }
             throw LLMAPIError(file: "SiriPlus/Managed.swift", description: errorMsg)
         }
 
         if let promptFeedback = json["promptFeedback"] as? [String: Any],
            let blockReason = promptFeedback["blockReason"] as? String {
-            if chat.count > previousCount { chat.removeLast(chat.count - previousCount) }
             throw LLMAPIError(file: "SiriPlus/Managed.swift", description: "The AI model blocked this response for \(blockReason). Please try another request")
         }
 
         guard let candidates = json["candidates"] as? [[String: Any]],
               let candidate = candidates.first else {
-            if chat.count > previousCount { chat.removeLast(chat.count - previousCount) }
             throw LLMAPIError(file: "SiriPlus/Managed.swift", description: "Invalid response format")
         }
 
@@ -112,16 +116,12 @@ final class ManagedAPI {
             case "STOP":
                 break
             case "MAX_TOKENS":
-                if chat.count > previousCount { chat.removeLast(chat.count - previousCount) }
                 throw LLMAPIError(file: "SiriPlus/Managed.swift", description: "The AI model hit its response length limit. Please try again or rephrase your request")
             case "RECITATION":
-                if chat.count > previousCount { chat.removeLast(chat.count - previousCount) }
                 throw LLMAPIError(file: "SiriPlus/Managed.swift", description: "The AI model flagged the response for unauthorized citations. Please try again or rephrase your request")
             case "SAFETY":
-                if chat.count > previousCount { chat.removeLast(chat.count - previousCount) }
                 throw LLMAPIError(file: "SiriPlus/Managed.swift", description: "The AI model flagged this request for safety reasons. Please try again or rephrase your request")
             case "OTHER":
-                if chat.count > previousCount { chat.removeLast(chat.count - previousCount) }
                 throw LLMAPIError(file: "SiriPlus/Managed.swift", description: "The AI model flagged this request for unknown reasons. Please try again or rephrase your request")
             default:
                 break
@@ -131,30 +131,40 @@ final class ManagedAPI {
         guard let content = candidate["content"] as? [String: Any],
               let parts = content["parts"] as? [[String: Any]],
               let firstPart = parts.first else {
-            if chat.count > previousCount { chat.removeLast(chat.count - previousCount) }
             throw LLMAPIError(file: "SiriPlus/Managed.swift", description: "Invalid response format")
+        }
+
+        func commitManaged(replyText: String) {
+            lock.lock()
+            defer { lock.unlock() }
+            guard resetEpoch == epoch else { return }
+            if chat.isEmpty {
+                chat.append([
+                    "role": "user",
+                    "parts": [["text": settings.systemPrompt(includeDeviceTools: false)]]
+                ])
+                chat.append([
+                    "role": "model",
+                    "parts": [["text": "Okay, I will try my best!"]]
+                ])
+            }
+            chat.append(["role": normalizedRole, "parts": [["text": message]]])
+            chat.append(["role": "model", "parts": [["text": replyText]]])
         }
 
         if let functionCall = firstPart["functionCall"] as? [String: Any],
            let name = functionCall["name"] as? String {
             let args = functionCall["args"] as? [String: Any] ?? [:]
-            chat.append([
-                "role": "model",
-                "parts": [["text": "Calling function \(name)"]]
-            ])
+            commitManaged(replyText: "Calling function \(name)")
             return AICompletionResult(text: nil, functionName: name, functionArguments: args)
         }
 
         if let text = firstPart["text"] as? String {
             let cleaned = text.replacingOccurrences(of: "**", with: "")
-            chat.append([
-                "role": "model",
-                "parts": [["text": cleaned]]
-            ])
+            commitManaged(replyText: cleaned)
             return AICompletionResult(text: cleaned, functionName: nil, functionArguments: nil)
         }
 
-        if chat.count > previousCount { chat.removeLast(chat.count - previousCount) }
         throw LLMAPIError(file: "SiriPlus/Managed.swift", description: "Invalid response format")
     }
 }

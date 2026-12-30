@@ -22,24 +22,25 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential fakeroot rsync curl perl zip git libxml2 libtinfo6 libncurses6 libedit2 libz3-4 xz-utils dpkg
 
-      - name: Install Theos, Swift 5.8 iOS Toolchain, and iPhoneOS 16.5 SDK
+      - name: Install Theos, Swift 5.8 iOS Toolchain, and iPhoneOS 15.6 SDK
         run: |
           git clone --recursive --depth 1 --shallow-submodules https://github.com/theos/theos.git "$THEOS"
           mkdir -p "$THEOS/toolchain" "$THEOS/sdks" "$THEOS/lib/private-stubs"
           curl -fsSL "https://github.com/kabiroberai/swift-toolchain-linux/releases/download/v2.3.0/swift-5.8-ubuntu22.04.tar.xz" | tar -xJf - -C "$THEOS/toolchain"
-          curl -fsSL "https://github.com/theos/sdks/releases/latest/download/iPhoneOS16.5.sdk.tar.xz" | tar -xJf - -C "$THEOS/sdks"
-          SDK16="$THEOS/sdks/iPhoneOS16.5.sdk"
-          cp -R "$SDK16/System/Library/PrivateFrameworks/AssistantServices.framework" "$THEOS/lib/private-stubs/"
-          cp -R "$SDK16/System/Library/PrivateFrameworks/SAObjects.framework" "$THEOS/lib/private-stubs/"
-          cp -R "$SDK16/System/Library/PrivateFrameworks/ControlCenterUIKit.framework" "$THEOS/lib/private-stubs/"
-          cp "$SDK16/usr/lib/libMobileGestalt.tbd" "$THEOS/lib/private-stubs/"
+          # IMPORTANT: Use iPhoneOS 15.6 SDK (NOT 16.5) with Linux ld64 because Linux ld64 ignores $ld$previous$
+          # and iOS 16+ moved Swift Foundation symbols from /usr/lib/swift/libswiftFoundation.dylib into Foundation.framework!
+          curl -fsSL "https://github.com/theos/sdks/releases/latest/download/iPhoneOS15.6.sdk.tar.xz" | tar -xJf - -C "$THEOS/sdks"
+          SDK15="$THEOS/sdks/iPhoneOS15.6.sdk"
+          cp -R "$SDK15/System/Library/PrivateFrameworks/AssistantServices.framework" "$THEOS/lib/private-stubs/"
+          cp -R "$SDK15/System/Library/PrivateFrameworks/SAObjects.framework" "$THEOS/lib/private-stubs/"
+          cp -R "$SDK15/System/Library/PrivateFrameworks/ControlCenterUIKit.framework" "$THEOS/lib/private-stubs/"
+          cp "$SDK15/usr/lib/libMobileGestalt.tbd" "$THEOS/lib/private-stubs/"
           if ! command -v ldid >/dev/null 2>&1 && [ ! -x "$THEOS/toolchain/linux/iphone/bin/ldid" ]; then
             sudo curl -fsSL "https://github.com/ProcursusTeam/ldid/releases/latest/download/ldid_linux_x86_64" -o /usr/local/bin/ldid
             sudo chmod +x /usr/local/bin/ldid
           fi
           "$THEOS/toolchain/linux/host/bin/swift" --version
           "$THEOS/toolchain/linux/iphone/bin/clang" --version
-          ls -la "$THEOS/toolchain/linux/iphone/bin" | head -n 30
 
       - name: Cache Orion & Swift support builds
         uses: actions/cache@v4
@@ -63,6 +64,102 @@ jobs:
         run: |
           make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
           ls -la packages/
+
+      - name: Verify iOS 14-16+ Mach-O symbol bindings & signatures
+        run: |
+          python3 - <<'PY'
+          import glob, io, lzma, gzip, os, struct, sys, tarfile
+
+          debs = glob.glob("packages/*.deb")
+          assert len(debs) == 1, f"Expected 1 deb, got {debs}"
+          raw = open(debs[0], "rb").read()
+          pos = 8
+          data_tar = None
+          while pos < len(raw):
+              hdr = raw[pos:pos+60]
+              if len(hdr) < 60: break
+              mname = hdr[:16].decode("ascii").strip().rstrip("/")
+              msize = int(hdr[48:58].decode("ascii").strip())
+              mdata = raw[pos+60:pos+60+msize]
+              pos += 60 + msize + (msize % 2)
+              if mname.startswith("data.tar"):
+                  data_tar = (mname, mdata)
+          assert data_tar is not None
+          tname, tbytes = data_tar
+          if tname.endswith((".xz", ".lzma")):
+              tf = tarfile.open(fileobj=io.BytesIO(lzma.decompress(tbytes)))
+          elif tname.endswith(".gz"):
+              tf = tarfile.open(fileobj=io.BytesIO(gzip.decompress(tbytes)))
+          else:
+              tf = tarfile.open(fileobj=io.BytesIO(tbytes))
+
+          errors = []
+          checked = 0
+          with tf:
+              for m in tf.getmembers():
+                  if not m.isfile(): continue
+                  if not (m.name.endswith("SiriPlus.dylib") or m.name.endswith("/SiriPlusPrefs") or m.name.endswith("/SiriPlusCC")):
+                      continue
+                  checked += 1
+                  b = tf.extractfile(m).read()
+                  magic = struct.unpack_from(">I", b, 0)[0]
+                  assert magic == 0xCAFEBABE, f"{m.name} is not fat Mach-O"
+                  nfat = struct.unpack_from(">I", b, 4)[0]
+                  assert nfat == 2, f"{m.name} expected 2 slices (arm64+arm64e), got {nfat}"
+                  for i in range(nfat):
+                      _, _, off, size, _ = struct.unpack_from(">IIIII", b, 8 + i*20)
+                      sl = b[off:off+size]
+                      ct, cs, ft, ncmds, _, _, _ = struct.unpack_from("<IIIIIII", sl, 4)
+                      arch = "arm64e" if (cs & 0xFF) == 2 else "arm64"
+                      c_off = 32
+                      dylibs, inits = [], []
+                      signed = False
+                      symtab = None
+                      for _ in range(ncmds):
+                          cmd, cmdsize = struct.unpack_from("<II", sl, c_off)
+                          if cmd == 0x1D: signed = True
+                          elif cmd in (0x0C, 0x80000018, 0x8000001F, 0x80000023):
+                              so = struct.unpack_from("<I", sl, c_off+8)[0]
+                              dylibs.append(sl[c_off+so:c_off+cmdsize].split(b"\0", 1)[0].decode("ascii", "ignore"))
+                          elif cmd == 0x02:
+                              symtab = struct.unpack_from("<IIII", sl, c_off+8)
+                          elif cmd == 0x19:
+                              nsects = struct.unpack_from("<I", sl, c_off+64)[0]
+                              soff = c_off + 72
+                              for _s in range(nsects):
+                                  sect = sl[soff:soff+16].split(b"\0", 1)[0].decode("ascii", "ignore")
+                                  if "init" in sect.lower():
+                                      inits.append(sect)
+                                  soff += 80
+                          c_off += cmdsize
+                      if not signed:
+                          errors.append(f"{m.name} ({arch}): missing LC_CODE_SIGNATURE")
+                      if m.name.endswith("SiriPlus.dylib") and not inits:
+                          errors.append(f"{m.name} ({arch}): missing Orion init constructor")
+                      if not m.name.endswith("/SiriPlusCC"):
+                          if "/usr/lib/swift/libswiftFoundation.dylib" not in dylibs:
+                              errors.append(f"{m.name} ({arch}): missing /usr/lib/swift/libswiftFoundation.dylib")
+                          symoff, nsyms, stroff, _ = symtab
+                          bad = []
+                          for si in range(nsyms):
+                              n_strx, n_type, _, n_desc, _ = struct.unpack_from("<IBBHQ", sl, symoff + si*16)
+                              if (n_type & 0x0F) == 0x01:
+                                  ord_idx = (n_desc >> 8) & 0xFF
+                                  if 1 <= ord_idx <= len(dylibs):
+                                      lib = dylibs[ord_idx - 1]
+                                      end = sl.find(b"\0", stroff + n_strx)
+                                      sname = sl[stroff + n_strx:end].decode("ascii", "ignore")
+                                      if sname.startswith("_$s") and lib.startswith("/System/Library/Frameworks/") and not any(x in lib for x in ["SwiftUI", "Combine", "Swift"]):
+                                          bad.append((sname, lib))
+                          if bad:
+                              errors.append(f"{m.name} ({arch}): {len(bad)} iOS 16+ Swift->Framework bindings e.g. {bad[:3]}")
+                      print(f"OK {os.path.basename(m.name)} [{arch}]: signed={signed} inits={inits}")
+          assert checked == 3, f"Expected 3 binaries, checked {checked}"
+          if errors:
+              for e in errors: print("FAIL:", e)
+              sys.exit(1)
+          print("ALL MACH-O IOS 14-16+ COMPATIBILITY CHECKS PASSED!")
+          PY
 
       - name: Upload .deb artifact
         uses: actions/upload-artifact@v4

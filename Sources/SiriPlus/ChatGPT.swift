@@ -9,15 +9,20 @@ struct AICompletionResult {
 final class ChatGPTAPI {
     static let shared = ChatGPTAPI()
 
+    private let lock = NSLock()
     var chat: [[String: String]] = []
     var tokens: [Int] = []
     private var activeProviderKey: String = ""
+    private var resetEpoch: Int = 0
 
     private init() {}
 
     func resetChat() {
+        lock.lock()
         chat.removeAll()
         tokens.removeAll()
+        resetEpoch += 1
+        lock.unlock()
     }
 
     func getCompletion(message: String, role: String = "user", allowFunctions: Bool = true) throws -> AICompletionResult {
@@ -150,11 +155,6 @@ final class ChatGPTAPI {
         }
 
         let providerKey = "\(config.endpoint)|\(config.model)"
-        if activeProviderKey != providerKey {
-            resetChat()
-            activeProviderKey = providerKey
-        }
-
         guard let url = URL(string: config.endpoint) else {
             throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "Invalid API endpoint URL: \(config.endpoint)")
         }
@@ -162,6 +162,14 @@ final class ChatGPTAPI {
         let normalizedRole = (role == "assistant") ? "assistant" : "user"
         let systemPrompt = settings.systemPrompt(includeDeviceTools: true)
 
+        lock.lock()
+        if activeProviderKey != providerKey {
+            chat.removeAll()
+            tokens.removeAll()
+            activeProviderKey = providerKey
+            resetEpoch += 1
+        }
+        let epoch = resetEpoch
         var messages: [[String: Any]] = [
             ["role": "system", "content": systemPrompt]
         ]
@@ -169,9 +177,7 @@ final class ChatGPTAPI {
             messages.append(entry)
         }
         messages.append(["role": normalizedRole, "content": apiUserContent])
-
-        // Append lightweight text to history (rolled back on error)
-        chat.append(["role": normalizedRole, "content": historyText])
+        lock.unlock()
 
         var body: [String: Any] = [
             "model": overrideModel ?? config.model,
@@ -199,24 +205,20 @@ final class ChatGPTAPI {
 
         let (data, response, requestError) = URLSession.shared.synchronousDataTask(with: request)
         if let requestError = requestError {
-            chat.removeLast()
             throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "Lỗi kết nối: \(requestError.localizedDescription)")
         }
 
         guard let data = data else {
-            chat.removeLast()
             throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "Phản hồi trống từ \(config.providerLabel)")
         }
 
         let httpStatus = (response as? HTTPURLResponse)?.statusCode ?? 200
         guard let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any] else {
-            chat.removeLast()
             let preview = String(data: data.prefix(200), encoding: .utf8) ?? ""
             throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "Phản hồi không hợp lệ (HTTP \(httpStatus)): \(preview)")
         }
 
         if let errorObj = json["error"] as? [String: Any] {
-            chat.removeLast()
             if let code = errorObj["code"] as? String {
                 switch code {
                 case "insufficient_quota":
@@ -236,23 +238,27 @@ final class ChatGPTAPI {
         guard let choices = json["choices"] as? [[String: Any]],
               let firstChoice = choices.first,
               let responseMessage = firstChoice["message"] as? [String: Any] else {
-            chat.removeLast()
             throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "Phản hồi không đúng định dạng (HTTP \(httpStatus))")
         }
 
         let usage = json["usage"] as? [String: Any]
         let promptTokens = usage?["prompt_tokens"] as? Int ?? max(1, historyText.count / 4)
         let completionTokens = usage?["completion_tokens"] as? Int ?? 32
-        tokens.append(promptTokens)
 
         if let toolCalls = responseMessage["tool_calls"] as? [[String: Any]],
            let firstCall = toolCalls.first,
            let functionObj = firstCall["function"] as? [String: Any],
            let functionName = functionObj["name"] as? String {
             let parsedArgs = parseToolArguments(functionObj["arguments"])
-            chat.append(["role": "assistant", "content": "Calling function \(functionName)"])
-            tokens.append(completionTokens)
-            trimContext(maxTokens: settings.contextLength)
+            lock.lock()
+            if resetEpoch == epoch {
+                chat.append(["role": normalizedRole, "content": historyText])
+                tokens.append(promptTokens)
+                chat.append(["role": "assistant", "content": "Calling function \(functionName)"])
+                tokens.append(completionTokens)
+                trimContext(maxTokens: settings.contextLength)
+            }
+            lock.unlock()
             return AICompletionResult(text: nil, functionName: functionName, functionArguments: parsedArgs)
         }
 
@@ -260,13 +266,18 @@ final class ChatGPTAPI {
             let cleaned = rawContent
                 .replacingOccurrences(of: "**", with: "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            chat.append(["role": "assistant", "content": cleaned])
-            tokens.append(completionTokens)
-            trimContext(maxTokens: settings.contextLength)
+            lock.lock()
+            if resetEpoch == epoch {
+                chat.append(["role": normalizedRole, "content": historyText])
+                tokens.append(promptTokens)
+                chat.append(["role": "assistant", "content": cleaned])
+                tokens.append(completionTokens)
+                trimContext(maxTokens: settings.contextLength)
+            }
+            lock.unlock()
             return AICompletionResult(text: cleaned, functionName: nil, functionArguments: nil)
         }
 
-        chat.removeLast()
         throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "Không trích xuất được câu trả lời")
     }
 

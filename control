@@ -1,6 +1,6 @@
 Package: vn.bvn.siriplus
 Name: SiriPlus J.A.R.V.I.S. (Rootless)
-Version: 3.1
+Version: 3.2
 Architecture: iphoneos-arm64
 Description: Trợ lý AI J.A.R.V.I.S. Tiếng Việt phong cách Iron Man (Lò Phản Ứng Hồ Quang nháy theo giọng nói, giọng nam trầm, trí nhớ dài hạn, kho Ảnh/Thời khóa biểu/PDF, Thời tiết, Mở App)
  - J.A.R.V.I.S. Vietnamese AI Assistant (Arc Reactor HUD, Male Vietnamese TTS, Long-term Memory Vault, Vision/PDF/Weather/App Launcher)

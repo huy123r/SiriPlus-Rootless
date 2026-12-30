@@ -62,6 +62,7 @@ NS_ASSUME_NONNULL_BEGIN
 + (NSString *)getRootPath:(NSString *)path;
 + (NSArray<NSDictionary<NSString *, NSString *> *> *)installedApplications;
 + (BOOL)openApplicationWithBundleID:(NSString *)bundleID;
++ (BOOL)runSafely:(void (NS_NOESCAPE ^)(void))block error:(NSError * _Nullable * _Nullable)error;
 @end
 
 NS_ASSUME_NONNULL_END
