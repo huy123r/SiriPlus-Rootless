@@ -7,39 +7,47 @@ on:
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: ubuntu-22.04
 
     env:
-      THEOS: /Users/runner/theos
+      THEOS: /home/runner/theos
       THEOS_PACKAGE_SCHEME: rootless
 
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Install build tools
+      - name: Install Linux build dependencies
         run: |
-          brew install ldid dpkg
+          sudo apt-get update
+          sudo apt-get install -y build-essential fakeroot rsync curl perl zip git libxml2 libtinfo6 libncurses6 libedit2 libz3-4 xz-utils dpkg
 
-      - name: Install Theos and extract PrivateFramework link stubs
+      - name: Install Theos, Swift 5.8 iOS Toolchain, and iPhoneOS 16.5 SDK
         run: |
           git clone --recursive --depth 1 --shallow-submodules https://github.com/theos/theos.git "$THEOS"
-          mkdir -p "$THEOS/sdks" "$THEOS/lib/private-stubs"
+          mkdir -p "$THEOS/toolchain" "$THEOS/sdks" "$THEOS/lib/private-stubs"
+          curl -fsSL "https://github.com/kabiroberai/swift-toolchain-linux/releases/download/v2.3.0/swift-5.8-ubuntu22.04.tar.xz" | tar -xJf - -C "$THEOS/toolchain"
           curl -fsSL "https://github.com/theos/sdks/releases/latest/download/iPhoneOS16.5.sdk.tar.xz" | tar -xJf - -C "$THEOS/sdks"
           SDK16="$THEOS/sdks/iPhoneOS16.5.sdk"
           cp -R "$SDK16/System/Library/PrivateFrameworks/AssistantServices.framework" "$THEOS/lib/private-stubs/"
           cp -R "$SDK16/System/Library/PrivateFrameworks/SAObjects.framework" "$THEOS/lib/private-stubs/"
           cp -R "$SDK16/System/Library/PrivateFrameworks/ControlCenterUIKit.framework" "$THEOS/lib/private-stubs/"
           cp "$SDK16/usr/lib/libMobileGestalt.tbd" "$THEOS/lib/private-stubs/"
-          # Remove 16.5 SDK so Theos uses Xcode's Swift-matching native SDK while linking private TBDs from private-stubs
-          rm -rf "$SDK16"
-          ls -la "$THEOS/lib/private-stubs"
+          if ! command -v ldid >/dev/null 2>&1 && [ ! -x "$THEOS/toolchain/linux/iphone/bin/ldid" ]; then
+            sudo curl -fsSL "https://github.com/ProcursusTeam/ldid/releases/latest/download/ldid_linux_x86_64" -o /usr/local/bin/ldid
+            sudo chmod +x /usr/local/bin/ldid
+          fi
+          "$THEOS/toolchain/linux/host/bin/swift" --version
+          "$THEOS/toolchain/linux/iphone/bin/clang" --version
+          ls -la "$THEOS/toolchain/linux/iphone/bin" | head -n 30
 
-      - name: Cache Orion CLI build
+      - name: Cache Orion & Swift support builds
         uses: actions/cache@v4
         with:
-          path: /Users/runner/theos/vendor/orion/.build
-          key: orion-cli-${{ runner.os }}-v1
+          path: |
+            /home/runner/theos/vendor/orion/.theos_build
+            /home/runner/theos/vendor/swift-support/.theos_build
+          key: orion-cli-${{ runner.os }}-swift58-v1
 
       - name: Build and install Comet.framework (rootless)
         run: |
