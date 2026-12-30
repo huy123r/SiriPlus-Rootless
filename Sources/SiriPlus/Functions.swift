@@ -147,18 +147,10 @@ enum SiriPlusFunctions {
         var accessError: Error?
 
         let semaphore = DispatchSemaphore(value: 0)
-        if #available(iOS 17.0, *) {
-            store.requestFullAccessToEvents { granted, error in
-                grantedAccess = granted
-                accessError = error
-                semaphore.signal()
-            }
-        } else {
-            store.requestAccess(to: .event) { granted, error in
-                grantedAccess = granted
-                accessError = error
-                semaphore.signal()
-            }
+        store.requestAccess(to: .event) { granted, error in
+            grantedAccess = granted
+            accessError = error
+            semaphore.signal()
         }
         _ = semaphore.wait(timeout: .distantFuture)
 

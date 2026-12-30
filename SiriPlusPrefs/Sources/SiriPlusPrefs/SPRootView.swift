@@ -185,6 +185,7 @@ struct SPRootView: View {
                             preferences.selectedAI == "Custom" ? "Optional for local servers" : "Dán \(preferences.selectedAI) API Key (tự lưu riêng)",
                             text: activeProviderAPIKeyBinding()
                         )
+                        .id("apikey-\(preferences.selectedAI)")
                         .textFieldStyle(RoundedBorderTextFieldStyle())
                         .autocapitalization(.none)
                         .disableAutocorrection(true)
