@@ -321,9 +321,10 @@ private final class JarvisHUDHostController: UIViewController, UITextFieldDelega
     // MARK: - Floating Mark VI Arc Reactor Orb
 
     private func setupFloatingArcOrb() {
-        let size: CGFloat = 56
+        let size: CGFloat = 62
         orbContainer.frame = CGRect(x: UIScreen.main.bounds.width - size - 12, y: 180, width: size, height: size)
         orbContainer.backgroundColor = .clear
+        orbContainer.clipsToBounds = false
 
         floatingReactor.frame = orbContainer.bounds
         floatingReactor.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -484,10 +485,10 @@ private final class JarvisHUDHostController: UIViewController, UITextFieldDelega
             hudReticles.trailingAnchor.constraint(equalTo: hudContainer.trailingAnchor),
             hudReticles.bottomAnchor.constraint(equalTo: hudContainer.bottomAnchor),
 
-            headerReactor.topAnchor.constraint(equalTo: hudContainer.topAnchor, constant: 12),
-            headerReactor.leadingAnchor.constraint(equalTo: hudContainer.leadingAnchor, constant: 16),
-            headerReactor.widthAnchor.constraint(equalToConstant: 32),
-            headerReactor.heightAnchor.constraint(equalToConstant: 32),
+            headerReactor.topAnchor.constraint(equalTo: hudContainer.topAnchor, constant: 10),
+            headerReactor.leadingAnchor.constraint(equalTo: hudContainer.leadingAnchor, constant: 14),
+            headerReactor.widthAnchor.constraint(equalToConstant: 36),
+            headerReactor.heightAnchor.constraint(equalToConstant: 36),
 
             titleLabel.topAnchor.constraint(equalTo: hudContainer.topAnchor, constant: 12),
             titleLabel.leadingAnchor.constraint(equalTo: headerReactor.trailingAnchor, constant: 12),

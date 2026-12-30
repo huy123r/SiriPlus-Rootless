@@ -1,29 +1,31 @@
 import Foundation
 import AVFoundation
 
-final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate {
+final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
     static let shared = VietnameseSpeaker()
 
-    // Live audio telemetry callbacks for the Mark VI Arc Reactor light pulse (0.0 ... 1.0)
+    // Live audio telemetry callbacks for the Iron Man 3 Arc Reactor per-syllable flash (0.0 ... 1.0)
     var onAudioLevelChanged: ((Float) -> Void)?
     var onSpeakingStateChanged: ((Bool) -> Void)?
 
     private let synthesizer = AVSpeechSynthesizer()
     private let workerQueue = DispatchQueue(label: "com.uckermark.siriplus.jarvis.tts", qos: .userInitiated)
+    private let prefetchQueue = DispatchQueue(label: "com.uckermark.siriplus.jarvis.prefetch", qos: .userInitiated)
     private let lock = NSLock()
 
     private var engine: AVAudioEngine?
     private var playerNode: AVAudioPlayerNode?
+    private var audioPlayer: AVAudioPlayer?
+    private var meterTimer: Timer?
     private var generation: Int = 0
     private var playbackSemaphore: DispatchSemaphore?
-    private var isPlayingEngineAudio: Bool = false
-    private var iosPulseTimer: Timer?
+    private var isPlayingOnlineAudio: Bool = false
 
     var isCurrentlySpeaking: Bool {
         lock.lock()
-        let activeEngine = isPlayingEngineAudio
+        let activeOnline = isPlayingOnlineAudio
         lock.unlock()
-        return activeEngine || synthesizer.isSpeaking
+        return activeOnline || synthesizer.isSpeaking
     }
 
     private override init() {
@@ -34,7 +36,7 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate {
     func stop() {
         lock.lock()
         generation += 1
-        isPlayingEngineAudio = false
+        isPlayingOnlineAudio = false
         let sem = playbackSemaphore
         playbackSemaphore = nil
         lock.unlock()
@@ -42,10 +44,14 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate {
         sem?.signal()
 
         DispatchQueue.main.async {
-            self.iosPulseTimer?.invalidate()
-            self.iosPulseTimer = nil
+            self.meterTimer?.invalidate()
+            self.meterTimer = nil
             if self.synthesizer.isSpeaking {
                 self.synthesizer.stopSpeaking(at: .immediate)
+            }
+            if let player = self.audioPlayer {
+                player.stop()
+                self.audioPlayer = nil
             }
             self.teardownEngine()
             self.onAudioLevelChanged?(0.0)
@@ -74,59 +80,83 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate {
         }
 
         workerQueue.async {
-            self.setEngineSpeaking(true, generation: currentGen)
+            self.setOnlineSpeaking(true, generation: currentGen)
             defer {
-                self.setEngineSpeaking(false, generation: currentGen)
+                self.setOnlineSpeaking(false, generation: currentGen)
             }
 
-            // Tier 1: Gemini Studio Neural Male Voice (Charon / Orus / Fenrir) when selected & Gemini key available
-            if engineMode == "JarvisGemini" && !settings.apiKey.isEmpty && settings.selectedAI == "Gemini" {
+            // Tier 1: Gemini Studio Neural Male Voice (uses saved Gemini key even when Groq is the active chat provider!)
+            let geminiKey = settings.apiKey(for: "Gemini")
+            if engineMode == "JarvisGemini" && !geminiKey.isEmpty {
                 if let wavData = self.fetchGeminiJarvisTTS(
                     text: cleaned,
-                    apiKey: settings.apiKey,
+                    apiKey: geminiKey,
                     model: settings.geminiTTSModel,
                     voiceName: settings.geminiTTSVoice
                 ) {
                     guard self.isCurrent(currentGen) else { return }
-                    if self.playAudioFileViaEngine(
-                        data: wavData,
-                        ext: "wav",
-                        pitchCents: 0.0,
-                        rate: rate,
-                        jarvisResonance: true,
-                        generation: currentGen
-                    ) {
+                    if self.playViaAVAudioPlayer(data: wavData, rate: rate, generation: currentGen) {
                         self.deactivateAudioSession()
                         return
                     }
                 }
             }
 
-            // Tier 2: Google TTS Vietnamese routed through CoreAudio AVAudioEngine
-            // With JarvisDSP: smooth deep male timbre (-340 cents) + chest EQ + subtle Stark HUD acoustic resonance
+            // Tier 2: Natural Vietnamese Google TTS (free, zero key, works with Groq & all providers)
+            // Pre-fetches next sentence chunk in parallel for gapless flow!
             let useJarvisMaleDSP = (engineMode == "JarvisDSP" || engineMode == "JarvisGemini")
-            let appliedPitch: Float = useJarvisMaleDSP ? pitchCents : 0.0
             let chunks = self.splitIntoSpeechChunks(cleaned, maxLength: 170)
+            guard !chunks.isEmpty else { return }
+
+            var nextChunkCache: Data? = self.fetchGoogleTTSChunk(chunks[0])
             var playedAnyChunk = false
 
-            for chunk in chunks {
+            for idx in 0..<chunks.count {
                 guard self.isCurrent(currentGen) else { return }
-                if let mp3Data = self.fetchGoogleTTSChunk(chunk) {
-                    guard self.isCurrent(currentGen) else { return }
-                    if self.playAudioFileViaEngine(
-                        data: mp3Data,
-                        ext: "mp3",
-                        pitchCents: appliedPitch,
-                        rate: rate,
-                        jarvisResonance: useJarvisMaleDSP,
-                        generation: currentGen
-                    ) {
+                let currentData = nextChunkCache
+                nextChunkCache = nil
+
+                // Start pre-fetching next chunk concurrently while current chunk plays
+                let prefetchGroup = DispatchGroup()
+                var prefetchedData: Data? = nil
+                if idx + 1 < chunks.count {
+                    let nextText = chunks[idx + 1]
+                    prefetchGroup.enter()
+                    self.prefetchQueue.async {
+                        if self.isCurrent(currentGen) {
+                            prefetchedData = self.fetchGoogleTTSChunk(nextText)
+                        }
+                        prefetchGroup.leave()
+                    }
+                }
+
+                if let mp3Data = currentData {
+                    var ok = false
+                    if useJarvisMaleDSP && abs(pitchCents) >= 10.0 {
+                        // Canonical Stereo 44.1kHz Float32 decode + smooth AVAudioUnitTimePitch (overlap 16)
+                        ok = self.playPitchedMaleViaEngine(
+                            mp3Data: mp3Data,
+                            pitchCents: pitchCents,
+                            rate: rate,
+                            generation: currentGen
+                        )
+                    }
+                    if !ok && self.isCurrent(currentGen) {
+                        // Guaranteed fallback: native AVAudioPlayer (never silent!)
+                        ok = self.playViaAVAudioPlayer(data: mp3Data, rate: rate, generation: currentGen)
+                    }
+                    if ok {
                         playedAnyChunk = true
                     }
                 } else if !playedAnyChunk {
-                    // Tier 3: Offline fallback to built-in iOS Vietnamese voice
+                    // Offline fallback to iOS Vietnamese voice
                     self.speakOfflineIOS(cleaned, rateMultiplier: rate, jarvisTone: useJarvisMaleDSP)
                     return
+                }
+
+                if idx + 1 < chunks.count {
+                    _ = prefetchGroup.wait(timeout: .now() + 10.0)
+                    nextChunkCache = prefetchedData
                 }
             }
 
@@ -136,14 +166,278 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate {
         }
     }
 
-    // MARK: - Tier 1: Gemini Studio Male Neural TTS (Charon / Orus / Fenrir)
+    // MARK: - Canonical Stereo 44.1kHz Float32 Decode + Smooth Male J.A.R.V.I.S. DSP
+
+    private func decodeToCanonicalStereoPCM(mp3Data: Data) -> (AVAudioPCMBuffer, AVAudioFormat)? {
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("jarvis_dec_\(UUID().uuidString).mp3")
+        do {
+            try mp3Data.write(to: tempURL, options: .atomic)
+        } catch {
+            return nil
+        }
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+
+        do {
+            let file = try AVAudioFile(forReading: tempURL)
+            let srcFormat = file.processingFormat
+            let srcFrameCount = AVAudioFrameCount(file.length)
+            guard srcFrameCount > 0,
+                  let srcBuffer = AVAudioPCMBuffer(pcmFormat: srcFormat, frameCapacity: srcFrameCount) else {
+                return nil
+            }
+            try file.read(into: srcBuffer)
+
+            guard let dstFormat = AVAudioFormat(standardFormatWithSampleRate: 44100.0, channels: 2),
+                  let converter = AVAudioConverter(from: srcFormat, to: dstFormat) else {
+                return nil
+            }
+
+            let ratio = dstFormat.sampleRate / max(1.0, srcFormat.sampleRate)
+            let dstCapacity = AVAudioFrameCount(ceil(Double(srcBuffer.frameLength) * ratio)) + 1024
+            guard let dstBuffer = AVAudioPCMBuffer(pcmFormat: dstFormat, frameCapacity: dstCapacity) else {
+                return nil
+            }
+
+            var provided = false
+            var convError: NSError?
+            let status = converter.convert(to: dstBuffer, error: &convError) { _, outStatus in
+                if provided {
+                    outStatus.pointee = .endOfStream
+                    return nil
+                }
+                provided = true
+                outStatus.pointee = .haveData
+                return srcBuffer
+            }
+
+            guard status != .error, convError == nil, dstBuffer.frameLength > 0 else {
+                return nil
+            }
+            return (dstBuffer, dstFormat)
+        } catch {
+            NSLog("[SiriPlus] MP3->Stereo PCM decode error: %@", error.localizedDescription)
+            return nil
+        }
+    }
+
+    private func playPitchedMaleViaEngine(
+        mp3Data: Data,
+        pitchCents: Float,
+        rate: Float,
+        generation expectedGen: Int
+    ) -> Bool {
+        guard let (stereoBuffer, stereoFormat) = decodeToCanonicalStereoPCM(mp3Data: mp3Data) else {
+            return false
+        }
+
+        let sem = DispatchSemaphore(value: 0)
+        var started = false
+
+        lock.lock()
+        guard self.generation == expectedGen else {
+            lock.unlock()
+            return false
+        }
+        self.playbackSemaphore = sem
+        lock.unlock()
+
+        DispatchQueue.main.sync {
+            self.teardownEngine()
+            do {
+                let session = AVAudioSession.sharedInstance()
+                try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers, .mixWithOthers])
+                try session.setActive(true, options: [])
+
+                let newEngine = AVAudioEngine()
+                let player = AVAudioPlayerNode()
+
+                // High overlap (16.0) keeps Vietnamese vowels silky smooth and natural like original Google TTS
+                let timePitch = AVAudioUnitTimePitch()
+                timePitch.pitch = min(0.0, max(-420.0, pitchCents))
+                timePitch.rate = min(1.5, max(0.8, rate))
+                timePitch.overlap = 16.0
+
+                let eq = AVAudioUnitEQ(numberOfBands: 2)
+                eq.bands[0].filterType = .lowShelf
+                eq.bands[0].frequency = 160
+                eq.bands[0].gain = 2.5
+                eq.bands[0].bypass = false
+
+                eq.bands[1].filterType = .parametric
+                eq.bands[1].frequency = 3000
+                eq.bands[1].bandwidth = 1.1
+                eq.bands[1].gain = 1.8
+                eq.bands[1].bypass = false
+
+                newEngine.attach(player)
+                newEngine.attach(timePitch)
+                newEngine.attach(eq)
+
+                // Every node shares exact canonical Stereo 44.1kHz Float32 format (zero iOS 15 CoreAudio mismatch!)
+                newEngine.connect(player, to: timePitch, format: stereoFormat)
+                newEngine.connect(timePitch, to: eq, format: stereoFormat)
+                newEngine.connect(eq, to: newEngine.mainMixerNode, format: stereoFormat)
+
+                let tapFormat = newEngine.mainMixerNode.outputFormat(forBus: 0)
+                if tapFormat.channelCount > 0 && tapFormat.sampleRate > 0 {
+                    newEngine.mainMixerNode.installTap(onBus: 0, bufferSize: 1024, format: tapFormat) { [weak self] buffer, _ in
+                        guard let channelData = buffer.floatChannelData?[0] else { return }
+                        let frameLen = Int(buffer.frameLength)
+                        guard frameLen > 0 else { return }
+                        var sumSq: Float = 0
+                        var idx = 0
+                        while idx < frameLen {
+                            let s = channelData[idx]
+                            sumSq += s * s
+                            idx += 2
+                        }
+                        let rms = sqrt(sumSq / Float(max(1, frameLen / 2)))
+                        let normalized = min(1.0, max(0.0, rms * 5.8))
+                        DispatchQueue.main.async {
+                            self?.onAudioLevelChanged?(normalized)
+                        }
+                    }
+                }
+
+                newEngine.prepare()
+                try newEngine.start()
+                self.engine = newEngine
+                self.playerNode = player
+
+                player.scheduleBuffer(stereoBuffer, at: nil, options: [], completionCallbackType: .dataPlayedBack) { _ in
+                    sem.signal()
+                }
+                player.play()
+                started = true
+            } catch {
+                NSLog("[SiriPlus] JarvisDSP engine error (falling back to AVAudioPlayer): %@", error.localizedDescription)
+                self.teardownEngine()
+                started = false
+            }
+        }
+
+        if started {
+            let estimatedSec = Double(stereoBuffer.frameLength) / stereoFormat.sampleRate / Double(max(0.5, rate))
+            _ = sem.wait(timeout: .now() + max(15.0, estimatedSec + 8.0))
+        }
+
+        DispatchQueue.main.async {
+            self.teardownEngine()
+            self.onAudioLevelChanged?(0.0)
+        }
+
+        lock.lock()
+        if self.playbackSemaphore === sem {
+            self.playbackSemaphore = nil
+        }
+        lock.unlock()
+
+        return started
+    }
+
+    // MARK: - Guaranteed Native AVAudioPlayer Playback (Google Female, Gemini WAV & Fallback) + 30 FPS Metering
+
+    private func playViaAVAudioPlayer(data: Data, rate: Float, generation expectedGen: Int) -> Bool {
+        let sem = DispatchSemaphore(value: 0)
+        var started = false
+
+        lock.lock()
+        guard self.generation == expectedGen else {
+            lock.unlock()
+            return false
+        }
+        self.playbackSemaphore = sem
+        lock.unlock()
+
+        DispatchQueue.main.sync {
+            do {
+                let session = AVAudioSession.sharedInstance()
+                try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers, .mixWithOthers])
+                try session.setActive(true, options: [])
+
+                let player = try AVAudioPlayer(data: data)
+                player.delegate = self
+                player.enableRate = true
+                player.rate = min(1.5, max(0.8, rate))
+                player.volume = 1.0
+                player.isMeteringEnabled = true
+                player.prepareToPlay()
+                self.audioPlayer = player
+                started = player.play()
+
+                if started {
+                    self.meterTimer?.invalidate()
+                    self.meterTimer = Timer.scheduledTimer(withTimeInterval: 0.033, repeats: true) { [weak self] _ in
+                        guard let self = self, let p = self.audioPlayer, p.isPlaying else { return }
+                        p.updateMeters()
+                        let db = p.averagePower(forChannel: 0) // -160 ... 0 dB
+                        let norm = max(0.0, min(1.0, (db + 42.0) / 36.0))
+                        self.onAudioLevelChanged?(norm)
+                    }
+                }
+            } catch {
+                NSLog("[SiriPlus] AVAudioPlayer error: %@", error.localizedDescription)
+                started = false
+            }
+        }
+
+        if started {
+            _ = sem.wait(timeout: .now() + 35.0)
+        }
+
+        DispatchQueue.main.async {
+            self.meterTimer?.invalidate()
+            self.meterTimer = nil
+            self.audioPlayer?.stop()
+            self.audioPlayer = nil
+            self.onAudioLevelChanged?(0.0)
+        }
+
+        lock.lock()
+        if self.playbackSemaphore === sem {
+            self.playbackSemaphore = nil
+        }
+        lock.unlock()
+
+        return started
+    }
+
+    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        lock.lock()
+        let sem = playbackSemaphore
+        playbackSemaphore = nil
+        lock.unlock()
+        sem?.signal()
+    }
+
+    func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
+        lock.lock()
+        let sem = playbackSemaphore
+        playbackSemaphore = nil
+        lock.unlock()
+        sem?.signal()
+    }
+
+    private func teardownEngine() {
+        if let player = playerNode {
+            player.stop()
+            playerNode = nil
+        }
+        if let eng = engine {
+            eng.mainMixerNode.removeTap(onBus: 0)
+            eng.stop()
+            engine = nil
+        }
+    }
+
+    // MARK: - Gemini Studio Neural Male TTS (Charon / Orus / Fenrir)
 
     private func fetchGeminiJarvisTTS(text: String, apiKey: String, model: String, voiceName: String) -> Data? {
         let candidates = model == "gemini-2.5-flash-preview-tts"
             ? [model, "gemini-3.8-flash-tts"]
             : [model, "gemini-2.5-flash-preview-tts"]
 
-        let prompt = "Đọc đoạn tiếng Việt sau bằng giọng nam trầm, điềm tĩnh, lịch lãm, rõ ràng và dứt khoát như trợ lý AI J.A.R.V.I.S. của Tony Stark:\n\n\(text)"
+        let prompt = "Đọc đoạn tiếng Việt sau bằng giọng nam trầm, điềm tĩnh, lịch lãm, rõ ràng và trôi chảy như trợ lý AI J.A.R.V.I.S. của Tony Stark:\n\n\(text)"
 
         for candidateModel in candidates {
             let encodedModel = candidateModel.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? candidateModel
@@ -153,16 +447,12 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate {
             }
 
             let body: [String: Any] = [
-                "contents": [
-                    ["parts": [["text": prompt]]]
-                ],
+                "contents": [["parts": [["text": prompt]]]],
                 "generationConfig": [
                     "responseModalities": ["AUDIO"],
                     "speechConfig": [
                         "voiceConfig": [
-                            "prebuiltVoiceConfig": [
-                                "voiceName": voiceName
-                            ]
+                            "prebuiltVoiceConfig": ["voiceName": voiceName]
                         ]
                     ]
                 ]
@@ -195,7 +485,6 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate {
                     if mime.contains("wav") || rawAudio.prefix(4) == Data("RIFF".utf8) {
                         return rawAudio
                     }
-                    // Gemini TTS outputs raw L16 PCM at 24000 Hz mono — prepend standard 44-byte WAV header
                     let sampleRate = parseSampleRate(from: mime) ?? 24000
                     return wrapPCMAsWAV(pcmData: rawAudio, sampleRate: UInt32(sampleRate), channels: 1, bitsPerSample: 16)
                 }
@@ -206,8 +495,7 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate {
 
     private func parseSampleRate(from mime: String) -> Int? {
         guard let range = mime.range(of: "rate=") else { return nil }
-        let suffix = mime[range.upperBound...]
-        let digits = suffix.prefix { $0.isNumber }
+        let digits = mime[range.upperBound...].prefix { $0.isNumber }
         return Int(digits)
     }
 
@@ -228,7 +516,7 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate {
         wav.append(Data("WAVE".utf8))
         wav.append(Data("fmt ".utf8))
         appendLE(UInt32(16))
-        appendLE(UInt16(1)) // PCM
+        appendLE(UInt16(1))
         appendLE(channels)
         appendLE(sampleRate)
         appendLE(byteRate)
@@ -240,7 +528,7 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate {
         return wav
     }
 
-    // MARK: - Tier 2: Google TTS Vietnamese Chunk Fetcher
+    // MARK: - Google TTS Vietnamese Chunk Fetcher
 
     private func fetchGoogleTTSChunk(_ text: String) -> Data? {
         guard let encoded = text.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else {
@@ -267,150 +555,7 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate {
         return nil
     }
 
-    // MARK: - CoreAudio AVAudioEngine Playback with Male Pitch/EQ/HUD Reverb & Live RMS Tap
-
-    private func playAudioFileViaEngine(
-        data: Data,
-        ext: String,
-        pitchCents: Float,
-        rate: Float,
-        jarvisResonance: Bool,
-        generation expectedGen: Int
-    ) -> Bool {
-        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("jarvis_tts_\(UUID().uuidString).\(ext)")
-        do {
-            try data.write(to: tempURL, options: .atomic)
-        } catch {
-            return false
-        }
-        defer { try? FileManager.default.removeItem(at: tempURL) }
-
-        let sem = DispatchSemaphore(value: 0)
-        var started = false
-
-        lock.lock()
-        guard self.generation == expectedGen else {
-            lock.unlock()
-            return false
-        }
-        self.playbackSemaphore = sem
-        lock.unlock()
-
-        DispatchQueue.main.sync {
-            self.teardownEngine()
-            do {
-                let session = AVAudioSession.sharedInstance()
-                try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers, .mixWithOthers])
-                try session.setActive(true, options: [])
-
-                let audioFile = try AVAudioFile(forReading: tempURL)
-                let newEngine = AVAudioEngine()
-                let player = AVAudioPlayerNode()
-                let timePitch = AVAudioUnitTimePitch()
-                timePitch.pitch = pitchCents
-                timePitch.rate = min(1.5, max(0.8, rate))
-
-                let eq = AVAudioUnitEQ(numberOfBands: 2)
-                if jarvisResonance {
-                    // Warm chest depth + crisp consonant presence for refined J.A.R.V.I.S. diction
-                    eq.bands[0].filterType = .lowShelf
-                    eq.bands[0].frequency = 170
-                    eq.bands[0].gain = 3.0
-                    eq.bands[0].bypass = false
-
-                    eq.bands[1].filterType = .parametric
-                    eq.bands[1].frequency = 2800
-                    eq.bands[1].bandwidth = 1.2
-                    eq.bands[1].gain = 2.5
-                    eq.bands[1].bypass = false
-                } else {
-                    eq.bands[0].bypass = true
-                    eq.bands[1].bypass = true
-                }
-
-                let reverb = AVAudioUnitReverb()
-                reverb.loadFactoryPreset(.smallRoom)
-                reverb.wetDryMix = jarvisResonance ? 9.0 : 0.0
-
-                newEngine.attach(player)
-                newEngine.attach(timePitch)
-                newEngine.attach(eq)
-                newEngine.attach(reverb)
-
-                newEngine.connect(player, to: timePitch, format: audioFile.processingFormat)
-                newEngine.connect(timePitch, to: eq, format: nil)
-                newEngine.connect(eq, to: reverb, format: nil)
-                newEngine.connect(reverb, to: newEngine.mainMixerNode, format: nil)
-
-                // Live RMS audio metering tap to pulse the Mark VI Arc Reactor in sync with speech
-                let tapFormat = newEngine.mainMixerNode.outputFormat(forBus: 0)
-                if tapFormat.channelCount > 0 && tapFormat.sampleRate > 0 {
-                    newEngine.mainMixerNode.installTap(onBus: 0, bufferSize: 1024, format: tapFormat) { [weak self] buffer, _ in
-                        guard let channelData = buffer.floatChannelData?[0] else { return }
-                        let frameLen = Int(buffer.frameLength)
-                        guard frameLen > 0 else { return }
-                        var sumSq: Float = 0
-                        var idx = 0
-                        while idx < frameLen {
-                            let s = channelData[idx]
-                            sumSq += s * s
-                            idx += 2
-                        }
-                        let rms = sqrt(sumSq / Float(max(1, frameLen / 2)))
-                        let normalized = min(1.0, max(0.0, rms * 5.2))
-                        DispatchQueue.main.async {
-                            self?.onAudioLevelChanged?(normalized)
-                        }
-                    }
-                }
-
-                try newEngine.start()
-                self.engine = newEngine
-                self.playerNode = player
-
-                player.scheduleFile(audioFile, at: nil, completionCallbackType: .dataPlayedBack) { _ in
-                    sem.signal()
-                }
-                player.play()
-                started = true
-            } catch {
-                NSLog("[SiriPlus] Jarvis AVAudioEngine playback error: %@", error.localizedDescription)
-                self.teardownEngine()
-                started = false
-            }
-        }
-
-        if started {
-            _ = sem.wait(timeout: .now() + 35.0)
-        }
-
-        DispatchQueue.main.async {
-            self.teardownEngine()
-            self.onAudioLevelChanged?(0.0)
-        }
-
-        lock.lock()
-        if self.playbackSemaphore === sem {
-            self.playbackSemaphore = nil
-        }
-        lock.unlock()
-
-        return started
-    }
-
-    private func teardownEngine() {
-        if let player = playerNode {
-            player.stop()
-            playerNode = nil
-        }
-        if let eng = engine {
-            eng.mainMixerNode.removeTap(onBus: 0)
-            eng.stop()
-            engine = nil
-        }
-    }
-
-    // MARK: - Tier 3: Offline iOS Vietnamese Fallback
+    // MARK: - Offline iOS Vietnamese Fallback
 
     private func speakOfflineIOS(_ text: String, rateMultiplier: Float, jarvisTone: Bool) {
         DispatchQueue.main.async {
@@ -426,14 +571,14 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate {
             utterance.voice = self.preferredVietnameseVoice()
             let scaledRate = AVSpeechUtteranceDefaultSpeechRate * min(1.30, max(0.75, rateMultiplier))
             utterance.rate = min(AVSpeechUtteranceMaximumSpeechRate, max(AVSpeechUtteranceMinimumSpeechRate, scaledRate))
-            utterance.pitchMultiplier = jarvisTone ? 0.78 : 1.0
+            utterance.pitchMultiplier = jarvisTone ? 0.80 : 1.0
             utterance.volume = 1.0
 
             self.onSpeakingStateChanged?(true)
-            self.iosPulseTimer?.invalidate()
-            self.iosPulseTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
+            self.meterTimer?.invalidate()
+            self.meterTimer = Timer.scheduledTimer(withTimeInterval: 0.06, repeats: true) { [weak self] _ in
                 guard let self = self, self.synthesizer.isSpeaking else { return }
-                self.onAudioLevelChanged?(Float.random(in: 0.25...0.85))
+                self.onAudioLevelChanged?(Float.random(in: 0.22...0.88))
             }
 
             self.synthesizer.speak(utterance)
@@ -441,16 +586,16 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        iosPulseTimer?.invalidate()
-        iosPulseTimer = nil
+        meterTimer?.invalidate()
+        meterTimer = nil
         onAudioLevelChanged?(0.0)
         onSpeakingStateChanged?(false)
         deactivateAudioSession()
     }
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechSynthesizer) {
-        iosPulseTimer?.invalidate()
-        iosPulseTimer = nil
+        meterTimer?.invalidate()
+        meterTimer = nil
         onAudioLevelChanged?(0.0)
         onSpeakingStateChanged?(false)
         deactivateAudioSession()
@@ -458,10 +603,10 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate {
 
     // MARK: - Helpers
 
-    private func setEngineSpeaking(_ speaking: Bool, generation expectedGen: Int) {
+    private func setOnlineSpeaking(_ speaking: Bool, generation expectedGen: Int) {
         lock.lock()
         if generation == expectedGen {
-            isPlayingEngineAudio = speaking
+            isPlayingOnlineAudio = speaking
         }
         lock.unlock()
         DispatchQueue.main.async {

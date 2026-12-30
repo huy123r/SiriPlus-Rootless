@@ -11,12 +11,17 @@ struct OpenAICompatibleConfig {
 struct Settings {
     // Original preference keys preserved for 100% compatibility
     var tweakEnabled: Bool = true
-    var apiKey: String = ""
+    var apiKey: String = "" // Legacy fallback key
+    var geminiApiKey: String = ""
+    var groqApiKey: String = ""
+    var openRouterApiKey: String = ""
+    var chatGPTApiKey: String = ""
+    var customApiKey: String = ""
     var customInstructions: String = ""
     var contextLength: Int = 4096
     var temperature: Double = 0.7
     var selectedBackend: String = "Advanced"
-    var selectedAI: String = "Gemini"
+    var selectedAI: String = "Groq"
     var gptModel: String = "gpt-4o-mini"
 
     // Upgraded 2026 free-tier provider model keys (editable directly in Settings)
@@ -26,15 +31,15 @@ struct Settings {
     var customBaseURL: String = ""
     var customModel: String = ""
 
-    // J.A.R.V.I.S. v3.0 persona, male Vietnamese voice & Arc Reactor HUD
+    // J.A.R.V.I.S. v3.1 persona, smooth male Vietnamese voice & Iron Man 3 Arc Reactor HUD
     var vietnameseMode: Bool = true
     var vietnameseVoice: Bool = true
     var jarvisPersona: Bool = true
-    var ttsEngine: String = "JarvisDSP"      // "JarvisGemini", "JarvisDSP" (default), "Google", "iOS"
+    var ttsEngine: String = "JarvisDSP"      // "JarvisDSP" (default, smooth Google TTS male), "JarvisGemini", "Google", "iOS"
     var geminiTTSVoice: String = "Charon"    // "Charon", "Orus", "Fenrir"
     var geminiTTSModel: String = "gemini-2.5-flash-preview-tts"
-    var jarvisPitchCents: Double = -340.0    // -500 ... 0 cents for male timbre on DSP mode
-    var speechRate: Double = 1.02            // 0.8 ... 1.5
+    var jarvisPitchCents: Double = -260.0    // -420 ... 0 cents for natural smooth male timbre
+    var speechRate: Double = 1.04            // 0.8 ... 1.5
     var showFloatingButton: Bool = true
 
     // Device & Jarvis Brain tools
@@ -56,6 +61,11 @@ struct Settings {
     init(dictionary: [String: Any]) {
         self.tweakEnabled = dictionary["tweakEnabled"] as? Bool ?? true
         self.apiKey = (dictionary["apiKey"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        self.geminiApiKey = (dictionary["geminiApiKey"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        self.groqApiKey = (dictionary["groqApiKey"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        self.openRouterApiKey = (dictionary["openRouterApiKey"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        self.chatGPTApiKey = (dictionary["chatGPTApiKey"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        self.customApiKey = (dictionary["customApiKey"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         self.customInstructions = dictionary["customInstructions"] as? String ?? ""
         if let ctxDouble = dictionary["contextLength"] as? Double {
             self.contextLength = Int(ctxDouble)
@@ -66,7 +76,7 @@ struct Settings {
         }
         self.temperature = dictionary["temperature"] as? Double ?? 0.7
         self.selectedBackend = dictionary["selectedBackend"] as? String ?? "Advanced"
-        self.selectedAI = dictionary["selectedAI"] as? String ?? "Gemini"
+        self.selectedAI = dictionary["selectedAI"] as? String ?? "Groq"
         self.gptModel = Settings.nonEmpty(dictionary["gptModel"] as? String, fallback: "gpt-4o-mini")
         self.geminiModel = Settings.nonEmpty(dictionary["geminiModel"] as? String, fallback: "gemini-3.5-flash-lite")
         self.groqModel = Settings.nonEmpty(dictionary["groqModel"] as? String, fallback: "llama-3.3-70b-versatile")
@@ -80,8 +90,8 @@ struct Settings {
         self.ttsEngine = Settings.nonEmpty(dictionary["ttsEngine"] as? String, fallback: "JarvisDSP")
         self.geminiTTSVoice = Settings.nonEmpty(dictionary["geminiTTSVoice"] as? String, fallback: "Charon")
         self.geminiTTSModel = Settings.nonEmpty(dictionary["geminiTTSModel"] as? String, fallback: "gemini-2.5-flash-preview-tts")
-        self.jarvisPitchCents = min(0.0, max(-500.0, dictionary["jarvisPitchCents"] as? Double ?? -340.0))
-        self.speechRate = min(1.5, max(0.8, dictionary["speechRate"] as? Double ?? 1.02))
+        self.jarvisPitchCents = min(0.0, max(-420.0, dictionary["jarvisPitchCents"] as? Double ?? -260.0))
+        self.speechRate = min(1.5, max(0.8, dictionary["speechRate"] as? Double ?? 1.04))
         self.showFloatingButton = dictionary["showFloatingButton"] as? Bool ?? true
 
         self.sendMailAllowed = dictionary["sendMailAllowed"] as? Bool ?? false
@@ -103,6 +113,25 @@ struct Settings {
             return fallback
         }
         return trimmed
+    }
+
+    /// Returns the dedicated saved API key for the given provider, falling back to legacy `apiKey` if unset.
+    func apiKey(for provider: String? = nil) -> String {
+        let target = provider ?? selectedAI
+        let dedicated: String
+        switch target {
+        case "Gemini": dedicated = geminiApiKey
+        case "Groq": dedicated = groqApiKey
+        case "OpenRouter": dedicated = openRouterApiKey
+        case "ChatGPT": dedicated = chatGPTApiKey
+        case "Custom": dedicated = customApiKey
+        default: dedicated = apiKey
+        }
+        if !dedicated.isEmpty {
+            return dedicated
+        }
+        // Only fall back to legacy apiKey when checking the currently active provider
+        return (target == selectedAI) ? apiKey : ""
     }
 
     private static func vietnameseWeekday(for date: Date) -> String {

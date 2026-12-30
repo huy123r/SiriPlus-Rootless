@@ -41,14 +41,19 @@ final class SPPreferenceStorage: ObservableObject {
         "gpt-4o"
     ]
 
-    // Original preference keys
+    // Original & per-provider saved API keys (switch providers instantly without re-typing)
     @Published(key: "tweakEnabled", registry: kSiriPlusPrefsRegistry) var tweakEnabled: Bool = true
     @Published(key: "apiKey", registry: kSiriPlusPrefsRegistry) var apiKey: String = ""
+    @Published(key: "geminiApiKey", registry: kSiriPlusPrefsRegistry) var geminiApiKey: String = ""
+    @Published(key: "groqApiKey", registry: kSiriPlusPrefsRegistry) var groqApiKey: String = ""
+    @Published(key: "openRouterApiKey", registry: kSiriPlusPrefsRegistry) var openRouterApiKey: String = ""
+    @Published(key: "chatGPTApiKey", registry: kSiriPlusPrefsRegistry) var chatGPTApiKey: String = ""
+    @Published(key: "customApiKey", registry: kSiriPlusPrefsRegistry) var customApiKey: String = ""
     @Published(key: "customInstructions", registry: kSiriPlusPrefsRegistry) var customInstructions: String = ""
     @Published(key: "contextLength", registry: kSiriPlusPrefsRegistry) var contextLength: Double = 4096.0
     @Published(key: "temperature", registry: kSiriPlusPrefsRegistry) var temperature: Double = 0.7
     @Published(key: "selectedBackend", registry: kSiriPlusPrefsRegistry) var selectedBackend: String = "Advanced"
-    @Published(key: "selectedAI", registry: kSiriPlusPrefsRegistry) var selectedAI: String = "Gemini"
+    @Published(key: "selectedAI", registry: kSiriPlusPrefsRegistry) var selectedAI: String = "Groq"
     @Published(key: "gptModel", registry: kSiriPlusPrefsRegistry) var gptModel: String = "gpt-4o-mini"
 
     // Upgraded per-provider free model & custom endpoint keys
@@ -58,15 +63,15 @@ final class SPPreferenceStorage: ObservableObject {
     @Published(key: "customBaseURL", registry: kSiriPlusPrefsRegistry) var customBaseURL: String = ""
     @Published(key: "customModel", registry: kSiriPlusPrefsRegistry) var customModel: String = ""
 
-    // J.A.R.V.I.S. v3.0 persona, male Vietnamese voice & Arc Reactor HUD
+    // J.A.R.V.I.S. v3.1 persona, smooth male Vietnamese voice & Iron Man 3 Arc Reactor HUD
     @Published(key: "vietnameseMode", registry: kSiriPlusPrefsRegistry) var vietnameseMode: Bool = true
     @Published(key: "vietnameseVoice", registry: kSiriPlusPrefsRegistry) var vietnameseVoice: Bool = true
     @Published(key: "jarvisPersona", registry: kSiriPlusPrefsRegistry) var jarvisPersona: Bool = true
     @Published(key: "ttsEngine", registry: kSiriPlusPrefsRegistry) var ttsEngine: String = "JarvisDSP"
     @Published(key: "geminiTTSVoice", registry: kSiriPlusPrefsRegistry) var geminiTTSVoice: String = "Charon"
     @Published(key: "geminiTTSModel", registry: kSiriPlusPrefsRegistry) var geminiTTSModel: String = "gemini-2.5-flash-preview-tts"
-    @Published(key: "jarvisPitchCents", registry: kSiriPlusPrefsRegistry) var jarvisPitchCents: Double = -340.0
-    @Published(key: "speechRate", registry: kSiriPlusPrefsRegistry) var speechRate: Double = 1.02
+    @Published(key: "jarvisPitchCents", registry: kSiriPlusPrefsRegistry) var jarvisPitchCents: Double = -260.0
+    @Published(key: "speechRate", registry: kSiriPlusPrefsRegistry) var speechRate: Double = 1.04
     @Published(key: "showFloatingButton", registry: kSiriPlusPrefsRegistry) var showFloatingButton: Bool = true
 
     // Device & Brain tool toggles
@@ -90,6 +95,19 @@ final class SPPreferenceStorage: ObservableObject {
     private var cancellables: Set<AnyCancellable> = []
 
     init() {
+        // Migrate legacy single `apiKey` into the active provider's dedicated slot once
+        let legacy = self.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !legacy.isEmpty {
+            switch self.selectedAI {
+            case "Gemini": if self.geminiApiKey.isEmpty { self.geminiApiKey = legacy }
+            case "Groq": if self.groqApiKey.isEmpty { self.groqApiKey = legacy }
+            case "OpenRouter": if self.openRouterApiKey.isEmpty { self.openRouterApiKey = legacy }
+            case "ChatGPT": if self.chatGPTApiKey.isEmpty { self.chatGPTApiKey = legacy }
+            case "Custom": if self.customApiKey.isEmpty { self.customApiKey = legacy }
+            default: break
+            }
+        }
+
         self.objectWillChange
             .sink { _ in
                 SPNotificationManager.postNotification(name: "com.uckermark.siriplus")

@@ -111,7 +111,7 @@ struct SPRootView: View {
                                 Text(String(format: "Độ trầm giọng nam: %.0f cents", preferences.jarvisPitchCents))
                                     .font(.subheadline)
                             }
-                            Slider(value: $preferences.jarvisPitchCents, in: -500.0...0.0, step: 20.0)
+                            Slider(value: $preferences.jarvisPitchCents, in: -420.0...0.0, step: 20.0)
                         }
 
                         HStack {
@@ -167,7 +167,7 @@ struct SPRootView: View {
                 }
                 .modifier(SPElementStyle())
 
-                // API Key Card (shown in Advanced mode)
+                // Per-Provider Saved API Key Card (each provider remembers its own key automatically)
                 if preferences.selectedBackend == "Advanced" {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
@@ -182,8 +182,8 @@ struct SPRootView: View {
                         }
 
                         SecureField(
-                            preferences.selectedAI == "Custom" ? "Optional for local servers" : "Required",
-                            text: $preferences.apiKey
+                            preferences.selectedAI == "Custom" ? "Optional for local servers" : "Dán \(preferences.selectedAI) API Key (tự lưu riêng)",
+                            text: activeProviderAPIKeyBinding()
                         )
                         .textFieldStyle(RoundedBorderTextFieldStyle())
                         .autocapitalization(.none)
@@ -191,11 +191,23 @@ struct SPRootView: View {
                         .overlay(
                             RoundedRectangle(cornerRadius: 6)
                                 .stroke(
-                                    (preferences.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && preferences.selectedAI != "Custom")
+                                    (activeProviderAPIKeyBinding().wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && preferences.selectedAI != "Custom")
                                         ? Color.red : Color.clear,
                                     lineWidth: 2
                                 )
                         )
+
+                        let savedList = savedKeyProvidersSummary()
+                        if !savedList.isEmpty {
+                            HStack(spacing: 6) {
+                                Image(systemName: "checkmark.shield.fill")
+                                    .foregroundColor(.green)
+                                    .font(.caption)
+                                Text("Đã lưu sẵn key: \(savedList)")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+                        }
                     }
                     .modifier(SPElementStyle())
                 }
@@ -339,6 +351,27 @@ struct SPRootView: View {
                 )
             }
         }
+    }
+
+    private func activeProviderAPIKeyBinding() -> Binding<String> {
+        switch preferences.selectedAI {
+        case "Gemini": return $preferences.geminiApiKey
+        case "Groq": return $preferences.groqApiKey
+        case "OpenRouter": return $preferences.openRouterApiKey
+        case "ChatGPT": return $preferences.chatGPTApiKey
+        case "Custom": return $preferences.customApiKey
+        default: return $preferences.apiKey
+        }
+    }
+
+    private func savedKeyProvidersSummary() -> String {
+        var names: [String] = []
+        if !preferences.groqApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { names.append("Groq") }
+        if !preferences.geminiApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { names.append("Gemini") }
+        if !preferences.openRouterApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { names.append("OpenRouter") }
+        if !preferences.chatGPTApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { names.append("ChatGPT") }
+        if !preferences.customApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { names.append("Custom") }
+        return names.joined(separator: ", ")
     }
 
     @ViewBuilder

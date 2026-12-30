@@ -80,7 +80,8 @@ final class ChatGPTAPI {
             )
         }
 
-        guard !settings.apiKey.isEmpty else {
+        let activeKey = settings.apiKey(for: settings.selectedAI)
+        guard !activeKey.isEmpty else {
             throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "Chưa nhập API key cho \(settings.selectedAI).")
         }
         guard let url = URL(string: endpoint) else {
@@ -111,7 +112,7 @@ final class ChatGPTAPI {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = 45
-        request.setValue("Bearer \(settings.apiKey)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(activeKey)", forHTTPHeaderField: "Authorization")
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         request.httpBody = body
 
@@ -142,8 +143,9 @@ final class ChatGPTAPI {
     ) throws -> AICompletionResult {
         let settings = PreferenceManager.shared.preferences
         let config = try settings.resolvedOpenAIConfig()
+        let activeKey = settings.apiKey(for: settings.selectedAI)
 
-        if config.requiresAPIKey && settings.apiKey.isEmpty {
+        if config.requiresAPIKey && activeKey.isEmpty {
             throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "Chưa có API key cho \(config.providerLabel). Vui lòng nhập API key trong Cài đặt SiriPlus.")
         }
 
@@ -187,8 +189,8 @@ final class ChatGPTAPI {
         request.httpMethod = "POST"
         request.timeoutInterval = 60
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if !settings.apiKey.isEmpty {
-            request.setValue("Bearer \(settings.apiKey)", forHTTPHeaderField: "Authorization")
+        if !activeKey.isEmpty {
+            request.setValue("Bearer \(activeKey)", forHTTPHeaderField: "Authorization")
         }
         for (header, value) in config.extraHeaders {
             request.setValue(value, forHTTPHeaderField: header)

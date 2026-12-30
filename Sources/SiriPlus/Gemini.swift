@@ -82,7 +82,8 @@ final class GeminiAPI {
         allowFunctions: Bool
     ) throws -> AICompletionResult {
         let settings = PreferenceManager.shared.preferences
-        guard !settings.apiKey.isEmpty else {
+        let activeKey = settings.apiKey(for: "Gemini")
+        guard !activeKey.isEmpty else {
             throw LLMAPIError(file: "SiriPlus/Gemini.swift", description: "Chưa có Gemini API key. Lấy key miễn phí tại aistudio.google.com và dán vào Cài đặt SiriPlus.")
         }
 
@@ -93,7 +94,7 @@ final class GeminiAPI {
         }
 
         let encodedModel = modelName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? modelName
-        let encodedKey = settings.apiKey.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? settings.apiKey
+        let encodedKey = activeKey.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? activeKey
         let urlString = "https://generativelanguage.googleapis.com/v1beta/models/\(encodedModel):generateContent?key=\(encodedKey)"
         guard let url = URL(string: urlString) else {
             throw LLMAPIError(file: "SiriPlus/Gemini.swift", description: "Invalid Gemini endpoint URL for model \(modelName)")
