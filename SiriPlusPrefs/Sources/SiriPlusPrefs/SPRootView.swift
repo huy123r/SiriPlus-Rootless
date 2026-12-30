@@ -40,26 +40,56 @@ struct SPRootView: View {
                     }
                 }
 
-                // Vietnamese Reply & Voice Toggles (v1.3)
-                SPToggleView(isOn: $preferences.vietnameseMode) {
+                // Vietnamese Assistant Overlay & Voice Settings (v2.0)
+                SPToggleView(isOn: $preferences.showFloatingButton) {
                     HStack {
-                        Image(systemName: "globe")
-                        Text("Trả lời bằng Tiếng Việt")
+                        Image(systemName: "sparkles")
+                        Text("Nút nổi Trợ Lý Tiếng Việt")
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        Image(systemName: preferences.vietnameseMode ? "checkmark.circle" : "xmark.circle")
-                            .foregroundColor(preferences.vietnameseMode ? .green : .red)
+                        Image(systemName: preferences.showFloatingButton ? "checkmark.circle" : "xmark.circle")
+                            .foregroundColor(preferences.showFloatingButton ? .green : .red)
                     }
                 }
 
-                SPToggleView(isOn: $preferences.vietnameseVoice) {
+                Button(action: {
+                    SPNotificationManager.postNotification(name: "com.uckermark.siriplus/open_panel")
+                }) {
                     HStack {
-                        Image(systemName: "speaker.wave.2")
-                        Text("Đọc giọng Tiếng Việt (Linh)")
+                        Image(systemName: "mic.circle.fill")
+                            .foregroundColor(.blue)
+                        Text("Mở Bảng Trợ Lý Tiếng Việt (Mic / Ảnh / Tệp)")
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        Image(systemName: preferences.vietnameseVoice ? "checkmark.circle" : "xmark.circle")
-                            .foregroundColor(preferences.vietnameseVoice ? .green : .red)
+                    }
+                    .modifier(SPElementStyle())
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Image(systemName: "globe")
+                        Text("Tiếng Việt & Giọng đọc")
+                            .fontWeight(.semibold)
+                    }
+
+                    Toggle("Trả lời bằng Tiếng Việt", isOn: $preferences.vietnameseMode)
+                    Toggle("Bật giọng đọc Tiếng Việt", isOn: $preferences.vietnameseVoice)
+
+                    if preferences.vietnameseVoice {
+                        Divider()
+                        Picker("Bộ đọc giọng Việt", selection: $preferences.ttsEngine) {
+                            Text("Google TTS (Mượt, tự nhiên)").tag("Google")
+                            Text("iOS Offline (Linh)").tag("iOS")
+                        }
+                        .pickerStyle(SegmentedPickerStyle())
+
+                        HStack {
+                            Image(systemName: "gauge")
+                            Text(String(format: "Tốc độ đọc: %.2fx", preferences.speechRate))
+                                .font(.subheadline)
+                        }
+                        Slider(value: $preferences.speechRate, in: 0.8...1.5, step: 0.05)
                     }
                 }
+                .modifier(SPElementStyle())
 
                 // Backend & Provider Selection Card
                 VStack(alignment: .leading, spacing: 10) {

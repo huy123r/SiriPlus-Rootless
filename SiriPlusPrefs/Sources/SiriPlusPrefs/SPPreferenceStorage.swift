@@ -45,7 +45,7 @@ final class SPPreferenceStorage: ObservableObject {
     @Published(key: "tweakEnabled", registry: kSiriPlusPrefsRegistry) var tweakEnabled: Bool = true
     @Published(key: "apiKey", registry: kSiriPlusPrefsRegistry) var apiKey: String = ""
     @Published(key: "customInstructions", registry: kSiriPlusPrefsRegistry) var customInstructions: String = ""
-    @Published(key: "contextLength", registry: kSiriPlusPrefsRegistry) var contextLength: Double = 1024.0
+    @Published(key: "contextLength", registry: kSiriPlusPrefsRegistry) var contextLength: Double = 2048.0
     @Published(key: "temperature", registry: kSiriPlusPrefsRegistry) var temperature: Double = 0.7
     @Published(key: "selectedBackend", registry: kSiriPlusPrefsRegistry) var selectedBackend: String = "Advanced"
     @Published(key: "selectedAI", registry: kSiriPlusPrefsRegistry) var selectedAI: String = "Gemini"
@@ -58,17 +58,23 @@ final class SPPreferenceStorage: ObservableObject {
     @Published(key: "customBaseURL", registry: kSiriPlusPrefsRegistry) var customBaseURL: String = ""
     @Published(key: "customModel", registry: kSiriPlusPrefsRegistry) var customModel: String = ""
 
-    // Vietnamese defaults (v1.3)
+    // Vietnamese voice, speed & floating assistant panel (v2.0)
     @Published(key: "vietnameseMode", registry: kSiriPlusPrefsRegistry) var vietnameseMode: Bool = true
     @Published(key: "vietnameseVoice", registry: kSiriPlusPrefsRegistry) var vietnameseVoice: Bool = true
+    @Published(key: "ttsEngine", registry: kSiriPlusPrefsRegistry) var ttsEngine: String = "Google"
+    @Published(key: "speechRate", registry: kSiriPlusPrefsRegistry) var speechRate: Double = 1.05
+    @Published(key: "showFloatingButton", registry: kSiriPlusPrefsRegistry) var showFloatingButton: Bool = true
 
-    // Device tool toggles (original keys)
+    // Device tool toggles (original + v2.0)
     @Published(key: "sendMailAllowed", registry: kSiriPlusPrefsRegistry) var sendMailAllowed: Bool = false
     @Published(key: "sysInfoAllowed", registry: kSiriPlusPrefsRegistry) var sysInfoAllowed: Bool = false
     @Published(key: "calendarEntryAllowed", registry: kSiriPlusPrefsRegistry) var calendarEntryAllowed: Bool = false
     @Published(key: "accessContactsAllowed", registry: kSiriPlusPrefsRegistry) var accessContactsAllowed: Bool = false
     @Published(key: "phoneCallAllowed", registry: kSiriPlusPrefsRegistry) var phoneCallAllowed: Bool = false
     @Published(key: "openMapsAllowed", registry: kSiriPlusPrefsRegistry) var openMapsAllowed: Bool = false
+    @Published(key: "openAppAllowed", registry: kSiriPlusPrefsRegistry) var openAppAllowed: Bool = true
+    @Published(key: "readPhotosAllowed", registry: kSiriPlusPrefsRegistry) var readPhotosAllowed: Bool = true
+    @Published(key: "readFilesAllowed", registry: kSiriPlusPrefsRegistry) var readFilesAllowed: Bool = true
 
     // UI onboarding flags (original keys)
     @Published(key: "functionAlertShown", registry: kSiriPlusPrefsRegistry) var functionAlertShown: Bool = false

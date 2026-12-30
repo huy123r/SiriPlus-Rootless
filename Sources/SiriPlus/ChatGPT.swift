@@ -21,11 +21,128 @@ final class ChatGPTAPI {
     }
 
     func getCompletion(message: String, role: String = "user", allowFunctions: Bool = true) throws -> AICompletionResult {
+        return try sendMessage(
+            apiUserContent: message,
+            historyText: message,
+            role: role,
+            allowFunctions: allowFunctions,
+            overrideModel: nil
+        )
+    }
+
+    func getVisionCompletion(prompt: String, imageData: Data, mimeType: String = "image/jpeg") throws -> AICompletionResult {
+        let settings = PreferenceManager.shared.preferences
+        let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectivePrompt = trimmedPrompt.isEmpty
+            ? "Hãy mô tả chi tiết và đọc toàn bộ chữ quan trọng trong hình ảnh này bằng tiếng Việt."
+            : trimmedPrompt
+
+        let dataURI = "data:\(mimeType);base64,\(imageData.base64EncodedString())"
+        let contentArray: [[String: Any]] = [
+            ["type": "text", "text": effectivePrompt],
+            ["type": "image_url", "image_url": ["url": dataURI]]
+        ]
+
+        // Groq text models like llama-3.3-70b-versatile don't accept images; auto-use Groq's free vision model
+        let visionModelOverride: String?
+        if settings.selectedAI == "Groq" && !settings.groqModel.lowercased().contains("scout") && !settings.groqModel.lowercased().contains("maverick") && !settings.groqModel.lowercased().contains("vision") {
+            visionModelOverride = "meta-llama/llama-4-scout-17b-16e-instruct"
+        } else {
+            visionModelOverride = nil
+        }
+
+        return try sendMessage(
+            apiUserContent: contentArray,
+            historyText: "[Ảnh] \(effectivePrompt)",
+            role: "user",
+            allowFunctions: false,
+            overrideModel: visionModelOverride
+        )
+    }
+
+    // Free Vietnamese Whisper STT on Groq (whisper-large-v3-turbo) or OpenAI (whisper-1)
+    func transcribeAudio(audioData: Data, filename: String = "voice.m4a", mimeType: String = "audio/mp4") throws -> String {
+        let settings = PreferenceManager.shared.preferences
+        let endpoint: String
+        let model: String
+
+        switch settings.selectedAI {
+        case "Groq":
+            endpoint = "https://api.groq.com/openai/v1/audio/transcriptions"
+            model = "whisper-large-v3-turbo"
+        case "ChatGPT":
+            endpoint = "https://api.openai.com/v1/audio/transcriptions"
+            model = "whisper-1"
+        default:
+            throw LLMAPIError(
+                file: "SiriPlus/ChatGPT.swift",
+                description: "Nhà cung cấp \(settings.selectedAI) chưa hỗ trợ nhận diện giọng nói trực tiếp. Hãy chọn Gemini (Free) hoặc Groq (Free) trong Cài đặt SiriPlus để dùng Mic Tiếng Việt."
+            )
+        }
+
+        guard !settings.apiKey.isEmpty else {
+            throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "Chưa nhập API key cho \(settings.selectedAI).")
+        }
+        guard let url = URL(string: endpoint) else {
+            throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "Endpoint nhận diện giọng nói không hợp lệ.")
+        }
+
+        let boundary = "Boundary-\(UUID().uuidString)"
+        var body = Data()
+
+        func appendField(name: String, value: String) {
+            body.append("--\(boundary)\r\n".data(using: .utf8)!)
+            body.append("Content-Disposition: form-data; name=\"\(name)\"\r\n\r\n".data(using: .utf8)!)
+            body.append("\(value)\r\n".data(using: .utf8)!)
+        }
+
+        appendField(name: "model", value: model)
+        appendField(name: "language", value: "vi")
+        appendField(name: "response_format", value: "json")
+
+        body.append("--\(boundary)\r\n".data(using: .utf8)!)
+        body.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\n".data(using: .utf8)!)
+        body.append("Content-Type: \(mimeType)\r\n\r\n".data(using: .utf8)!)
+        body.append(audioData)
+        body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 45
+        request.setValue("Bearer \(settings.apiKey)", forHTTPHeaderField: "Authorization")
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+
+        let (data, response, error) = URLSession.shared.synchronousDataTask(with: request)
+        if let error = error {
+            throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "Lỗi gửi âm thanh: \(error.localizedDescription)")
+        }
+        guard let data = data,
+              let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any] else {
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "Không thể đọc kết quả nhận diện giọng nói (HTTP \(status)).")
+        }
+        if let errObj = json["error"] as? [String: Any], let msg = errObj["message"] as? String {
+            throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "Lỗi Whisper: \(msg)")
+        }
+        guard let text = json["text"] as? String else {
+            throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "Không nhận diện được lời nói.")
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func sendMessage(
+        apiUserContent: Any,
+        historyText: String,
+        role: String,
+        allowFunctions: Bool,
+        overrideModel: String?
+    ) throws -> AICompletionResult {
         let settings = PreferenceManager.shared.preferences
         let config = try settings.resolvedOpenAIConfig()
 
         if config.requiresAPIKey && settings.apiKey.isEmpty {
-            throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "No API key provided for \(config.providerLabel). Please enter your API key in SiriPlus Preferences.")
+            throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "Chưa có API key cho \(config.providerLabel). Vui lòng nhập API key trong Cài đặt SiriPlus.")
         }
 
         let providerKey = "\(config.endpoint)|\(config.model)"
@@ -39,18 +156,21 @@ final class ChatGPTAPI {
         }
 
         let normalizedRole = (role == "assistant") ? "assistant" : "user"
-        chat.append(["role": normalizedRole, "content": message])
-
         let systemPrompt = settings.systemPrompt(includeDeviceTools: true)
+
         var messages: [[String: Any]] = [
             ["role": "system", "content": systemPrompt]
         ]
         for entry in chat {
             messages.append(entry)
         }
+        messages.append(["role": normalizedRole, "content": apiUserContent])
+
+        // Append lightweight text to history (rolled back on error)
+        chat.append(["role": normalizedRole, "content": historyText])
 
         var body: [String: Any] = [
-            "model": config.model,
+            "model": overrideModel ?? config.model,
             "messages": messages,
             "temperature": settings.temperature
         ]
@@ -76,19 +196,19 @@ final class ChatGPTAPI {
         let (data, response, requestError) = URLSession.shared.synchronousDataTask(with: request)
         if let requestError = requestError {
             chat.removeLast()
-            throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "Something went wrong: \(requestError.localizedDescription)")
+            throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "Lỗi kết nối: \(requestError.localizedDescription)")
         }
 
         guard let data = data else {
             chat.removeLast()
-            throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "Invalid response format (empty body)")
+            throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "Phản hồi trống từ \(config.providerLabel)")
         }
 
         let httpStatus = (response as? HTTPURLResponse)?.statusCode ?? 200
         guard let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any] else {
             chat.removeLast()
             let preview = String(data: data.prefix(200), encoding: .utf8) ?? ""
-            throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "Invalid response format (HTTP \(httpStatus)): \(preview)")
+            throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "Phản hồi không hợp lệ (HTTP \(httpStatus)): \(preview)")
         }
 
         if let errorObj = json["error"] as? [String: Any] {
@@ -96,11 +216,11 @@ final class ChatGPTAPI {
             if let code = errorObj["code"] as? String {
                 switch code {
                 case "insufficient_quota":
-                    throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "It looks like your OpenAI API account has run out of quota. To continue using it, please ensure that you've added your payment information at platform.openai.com.")
+                    throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "Tài khoản OpenAI API đã hết hạn mức quota.")
                 case "invalid_api_key":
-                    throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "The provided API key is invalid. Please check your \(config.providerLabel) API key.")
+                    throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "API key không hợp lệ. Vui lòng kiểm tra lại \(config.providerLabel) API key.")
                 case "billing_not_active":
-                    throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "Your OpenAI API account is not active, please check your billing details at platform.openai.com")
+                    throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "Tài khoản OpenAI API chưa kích hoạt thanh toán.")
                 default:
                     break
                 }
@@ -113,12 +233,11 @@ final class ChatGPTAPI {
               let firstChoice = choices.first,
               let responseMessage = firstChoice["message"] as? [String: Any] else {
             chat.removeLast()
-            throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "Invalid response format (HTTP \(httpStatus))")
+            throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "Phản hồi không đúng định dạng (HTTP \(httpStatus))")
         }
 
-        // Estimate token count when OpenAI-compatible providers omit usage metadata
         let usage = json["usage"] as? [String: Any]
-        let promptTokens = usage?["prompt_tokens"] as? Int ?? max(1, message.count / 4)
+        let promptTokens = usage?["prompt_tokens"] as? Int ?? max(1, historyText.count / 4)
         let completionTokens = usage?["completion_tokens"] as? Int ?? 32
         tokens.append(promptTokens)
 
@@ -144,7 +263,7 @@ final class ChatGPTAPI {
         }
 
         chat.removeLast()
-        throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "Could not extract response content or function information")
+        throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "Không trích xuất được câu trả lời")
     }
 
     private func parseToolArguments(_ rawArguments: Any?) -> [String: Any] {

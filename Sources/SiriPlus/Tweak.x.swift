@@ -19,6 +19,7 @@ final class SiriPlus: Tweak {
                 ChatGPTAPI.shared.resetChat()
                 GeminiAPI.shared.resetChat()
                 ManagedAPI.shared.resetChat()
+                VietnameseSpeaker.shared.stop()
                 NSLog("[SiriPlus] chat reset")
             },
             "com.uckermark.siriplus/reset" as CFString,
@@ -32,6 +33,7 @@ final class SiriPlus: Tweak {
             { _, _, _, _, _ in
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                     PreferenceManager.shared.updatePreferences()
+                    SiriPlusOverlayManager.shared.refreshVisibility()
                 }
             },
             "com.uckermark.siriplus" as CFString,
@@ -39,7 +41,27 @@ final class SiriPlus: Tweak {
             .deliverImmediately
         )
 
-        // Retain observer target for SpringBoard's lifetime so Darwin callbacks stay registered
+        CFNotificationCenterAddObserver(
+            center,
+            observer,
+            { _, _, _, _, _ in
+                DispatchQueue.main.async {
+                    SiriPlusOverlayManager.shared.openAssistantPanel()
+                }
+            },
+            "com.uckermark.siriplus/open_panel" as CFString,
+            nil,
+            .deliverImmediately
+        )
+
+        // Install the floating Vietnamese Assistant overlay inside SpringBoard only
+        if Bundle.main.bundleIdentifier == "com.apple.springboard" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                SiriPlusOverlayManager.shared.installIfNeeded()
+            }
+        }
+
+        // Retain observer target for process lifetime so Darwin callbacks stay registered
         SiriPlus.activeInstance = self
     }
 
@@ -51,16 +73,206 @@ final class SiriPlus: Tweak {
     }
 }
 
-private func requestAICompletion(message: String, role: String, allowFunctions: Bool) throws -> AICompletionResult {
-    let activeBackend = PreferenceManager.shared.preferences.getModel()
-    switch activeBackend {
-    case "Managed":
-        return try ManagedAPI.shared.getCompletion(message: message, role: role, allowFunctions: allowFunctions)
-    case "Gemini":
-        return try GeminiAPI.shared.getCompletion(message: message, role: role, allowFunctions: allowFunctions)
-    default:
-        // Unified OpenAI-compatible path: Groq, OpenRouter, ChatGPT (OpenAI), Custom
-        return try ChatGPTAPI.shared.getCompletion(message: message, role: role, allowFunctions: allowFunctions)
+// MARK: - Shared AI + Tool Execution Engine (Used by both Siri Hook & Vietnamese Assistant Panel)
+
+enum SiriPlusEngine {
+
+    static func runTextPrompt(_ prompt: String, imageData: Data? = nil, fileAttachment: (name: String, content: String)? = nil) -> String {
+        var finalPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let file = fileAttachment {
+            let fileHeader = "[Nội dung tệp đính kèm: \(file.name)]\n\(file.content)\n\n"
+            if finalPrompt.isEmpty {
+                finalPrompt = fileHeader + "Hãy tóm tắt ngắn gọn nội dung chính của tệp trên bằng tiếng Việt."
+            } else {
+                finalPrompt = fileHeader + "Yêu cầu của người dùng: \(finalPrompt)"
+            }
+        }
+
+        do {
+            let result: AICompletionResult
+            if let imageData = imageData {
+                result = try requestVisionCompletion(prompt: finalPrompt, imageData: imageData)
+            } else {
+                guard !finalPrompt.isEmpty else { return "Chưa có nội dung câu hỏi." }
+                result = try requestTextCompletion(message: finalPrompt, role: "user", allowFunctions: true)
+            }
+            return resolveCompletion(result, depth: 0)
+        } catch {
+            let model = PreferenceManager.shared.preferences.getModel()
+            return "\(model): \(error.localizedDescription)"
+        }
+    }
+
+    static func runVietnameseVoice(audioData: Data, imageData: Data? = nil, fileAttachment: (name: String, content: String)? = nil) -> (transcript: String?, reply: String) {
+        let activeBackend = PreferenceManager.shared.preferences.getModel()
+
+        do {
+            if activeBackend == "Gemini" {
+                var promptHint = ""
+                if let file = fileAttachment {
+                    promptHint = "[Nội dung tệp đính kèm: \(file.name)]\n\(file.content)\n\nNghe yêu cầu bằng giọng nói tiếng Việt trong tệp âm thanh và trả lời dựa trên tệp đính kèm."
+                }
+                let result = try GeminiAPI.shared.getMultimodalCompletion(
+                    prompt: promptHint,
+                    imageData: imageData,
+                    audioData: audioData,
+                    allowFunctions: true
+                )
+                return (nil, resolveCompletion(result, depth: 0))
+            } else {
+                // Groq (whisper-large-v3-turbo) or OpenAI (whisper-1) transcribes Vietnamese accurately first
+                let transcript = try ChatGPTAPI.shared.transcribeAudio(audioData: audioData)
+                guard !transcript.isEmpty else {
+                    return (nil, "Không nghe rõ giọng nói, bạn vui lòng thử lại nhé.")
+                }
+                let reply = runTextPrompt(transcript, imageData: imageData, fileAttachment: fileAttachment)
+                return (transcript, reply)
+            }
+        } catch {
+            return (nil, "\(activeBackend): \(error.localizedDescription)")
+        }
+    }
+
+    static func requestTextCompletion(message: String, role: String, allowFunctions: Bool) throws -> AICompletionResult {
+        let activeBackend = PreferenceManager.shared.preferences.getModel()
+        switch activeBackend {
+        case "Managed":
+            return try ManagedAPI.shared.getCompletion(message: message, role: role, allowFunctions: allowFunctions)
+        case "Gemini":
+            return try GeminiAPI.shared.getCompletion(message: message, role: role, allowFunctions: allowFunctions)
+        default:
+            return try ChatGPTAPI.shared.getCompletion(message: message, role: role, allowFunctions: allowFunctions)
+        }
+    }
+
+    static func requestVisionCompletion(prompt: String, imageData: Data) throws -> AICompletionResult {
+        let activeBackend = PreferenceManager.shared.preferences.getModel()
+        switch activeBackend {
+        case "Gemini":
+            return try GeminiAPI.shared.getMultimodalCompletion(prompt: prompt, imageData: imageData, allowFunctions: false)
+        case "Managed":
+            throw LLMAPIError(file: "SiriPlus/Tweak.x.swift", description: "Chế độ Managed không hỗ trợ đọc ảnh. Hãy chọn Gemini (Free), Groq (Free) hoặc OpenRouter.")
+        default:
+            return try ChatGPTAPI.shared.getVisionCompletion(prompt: prompt, imageData: imageData)
+        }
+    }
+
+    static func resolveCompletion(_ result: AICompletionResult, depth: Int) -> String {
+        guard let functionName = result.functionName else {
+            if let text = result.text, !text.isEmpty {
+                return text
+            }
+            return "Không nhận được phản hồi từ AI."
+        }
+
+        let args = result.functionArguments ?? [:]
+        switch functionName {
+        case "send_mail":
+            guard let mail = args["mail"] as? String,
+                  let subject = args["subject"] as? String,
+                  let content = args["content"] as? String else {
+                return "Không trích xuất được thông tin email."
+            }
+            SiriPlusFunctions.sendMail(mail: mail, subject: subject, content: content)
+            return "Đang mở soạn thư tới \(mail)."
+
+        case "sys_info":
+            let info = SiriPlusFunctions.getSystemInfo()
+            do {
+                let followUp = try requestTextCompletion(message: info, role: "user", allowFunctions: false)
+                return followUp.text ?? info
+            } catch {
+                return info
+            }
+
+        case "add_calendar":
+            guard let title = args["title"] as? String,
+                  let startStr = args["start"] as? String,
+                  let endStr = args["end"] as? String else {
+                return "Không trích xuất được thông tin sự kiện lịch."
+            }
+            let formatter = DateFormatter()
+            formatter.dateFormat = "MM/dd/yy HH:mm"
+            guard let startDate = formatter.date(from: startStr),
+                  let endDate = formatter.date(from: endStr) else {
+                return "Định dạng ngày giờ không hợp lệ (\(startStr) - \(endStr))."
+            }
+            do {
+                try SiriPlusFunctions.addCalendarEntry(title: title, startDate: startDate, endDate: endDate)
+                return "Đã thêm sự kiện '\(title)' vào lịch."
+            } catch {
+                return error.localizedDescription
+            }
+
+        case "get_contacts":
+            guard let name = args["name"] as? String else {
+                return "Không trích xuất được tên liên hệ."
+            }
+            let contactsInfo = SiriPlusFunctions.getContacts(name: name)
+            do {
+                let next = try requestTextCompletion(message: contactsInfo, role: "user", allowFunctions: depth < 2)
+                return resolveCompletion(next, depth: depth + 1)
+            } catch {
+                return contactsInfo
+            }
+
+        case "call":
+            guard let phone = args["phone"] as? String else {
+                return "Không trích xuất được số điện thoại."
+            }
+            SiriPlusFunctions.call(phone: phone)
+            return "Đang gọi tới \(phone)."
+
+        case "open_maps":
+            guard let destination = args["destination"] as? String else {
+                return "Không trích xuất được địa điểm."
+            }
+            SiriPlusFunctions.openMaps(destination: destination)
+            return "Đang mở Bản đồ tới \(destination)."
+
+        case "open_app":
+            guard let appName = args["app_name"] as? String else {
+                return "Không xác định được tên ứng dụng cần mở."
+            }
+            return SiriPlusFunctions.openApp(named: appName).message
+
+        case "read_latest_photo":
+            let question = (args["question"] as? String) ?? "Mô tả và đọc toàn bộ chữ trong bức ảnh mới nhất này bằng tiếng Việt."
+            guard let latest = SiriPlusFunctions.latestPhotoJPEGData() else {
+                return "Không tìm thấy ảnh nào trong thư viện ảnh của máy."
+            }
+            do {
+                let vision = try requestVisionCompletion(prompt: "Ảnh mới nhất (\(latest.filename)). \(question)", imageData: latest.data)
+                return vision.text ?? "Đã đọc ảnh nhưng AI không trả về văn bản."
+            } catch {
+                return "Lỗi đọc ảnh: \(error.localizedDescription)"
+            }
+
+        case "list_files":
+            let query = args["query"] as? String
+            let listing = SiriPlusFunctions.listUserFiles(query: query)
+            do {
+                let followUp = try requestTextCompletion(message: "Danh sách tệp trên iPhone:\n\(listing)", role: "user", allowFunctions: false)
+                return followUp.text ?? listing
+            } catch {
+                return listing
+            }
+
+        case "read_file":
+            guard let filename = args["filename"] as? String else {
+                return "Chưa xác định tên tệp cần đọc."
+            }
+            let content = SiriPlusFunctions.findAndReadFile(named: filename)
+            do {
+                let followUp = try requestTextCompletion(message: content, role: "user", allowFunctions: false)
+                return followUp.text ?? content
+            } catch {
+                return content
+            }
+
+        default:
+            return "Yêu cầu gọi công cụ không được hỗ trợ: \(functionName)"
+        }
     }
 }
 
@@ -91,9 +303,9 @@ private func stripWakeWord(from text: String) -> String {
     return stripped.trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
+// MARK: - Classic Apple Siri Hook
+
 class AFConnectionHook: ClassHook<AFConnection> {
-    private static var completion: AICompletionResult?
-    private static var toolDepth: Int = 0
 
     func _tellSpeechDelegateSpeechRecognized(_ recognition: SASSpeechRecognized) {
         guard PreferenceManager.shared.preferences.tweakEnabled else {
@@ -104,7 +316,13 @@ class AFConnectionHook: ClassHook<AFConnection> {
         VietnameseSpeaker.shared.stop()
         let extractedText = extractSpeechText(from: recognition)
         DispatchQueue.global(qos: .userInitiated).async {
-            self.processPrompt(extractedText)
+            let cleaned = stripWakeWord(from: extractedText)
+            guard !cleaned.isEmpty else {
+                self.pushResponse(text: "Empty completion received")
+                return
+            }
+            let reply = SiriPlusEngine.runTextPrompt(cleaned)
+            self.pushResponse(text: reply)
         }
     }
 
@@ -132,161 +350,10 @@ class AFConnectionHook: ClassHook<AFConnection> {
 
         VietnameseSpeaker.shared.stop()
         DispatchQueue.global(qos: .userInitiated).async {
-            self.processPrompt(text)
+            let cleaned = stripWakeWord(from: text)
+            let reply = SiriPlusEngine.runTextPrompt(cleaned)
+            self.pushResponse(text: reply)
         }
-    }
-
-    // MARK: - Added Methods
-
-    // orion:new
-    func processPrompt(_ rawText: String) {
-        let cleaned = stripWakeWord(from: rawText)
-        guard !cleaned.isEmpty else {
-            pushResponse(text: "Empty completion received")
-            return
-        }
-
-        AFConnectionHook.toolDepth = 0
-        do {
-            AFConnectionHook.completion = try requestAICompletion(message: cleaned, role: "user", allowFunctions: true)
-            handleSiriPlusCommand()
-        } catch {
-            let model = PreferenceManager.shared.preferences.getModel()
-            pushResponse(text: "\(model): \(error.localizedDescription)")
-        }
-    }
-
-    // orion:new
-    func handleSiriPlusCommand() {
-        guard let result = AFConnectionHook.completion else {
-            pushResponse(text: "Empty completion received")
-            return
-        }
-        if result.functionName != nil {
-            handleSiriPlusFunction()
-        } else if let text = result.text, !text.isEmpty {
-            pushResponse(text: text)
-        } else {
-            pushResponse(text: "Empty completion received")
-        }
-    }
-
-    // orion:new
-    func handleSiriPlusFunction() {
-        guard let result = AFConnectionHook.completion,
-              let functionName = result.functionName else {
-            pushResponse(text: "Empty completion received")
-            return
-        }
-        let args = result.functionArguments ?? [:]
-
-        switch functionName {
-        case "send_mail":
-            handleSendMailFunction(with: args)
-        case "sys_info":
-            handleSystemInfoFunction()
-        case "add_calendar":
-            handleAddCalendarFunction(with: args)
-        case "get_contacts":
-            handleGetContactsFunction(with: args)
-        case "call":
-            handleCallFunction(with: args)
-        case "open_maps":
-            handleOpenMapsFunction(with: args)
-        default:
-            pushResponse(text: "Unknown function called")
-        }
-    }
-
-    // orion:new
-    func handleSendMailFunction(with arguments: [String: Any]) {
-        guard let mail = arguments["mail"] as? String,
-              let subject = arguments["subject"] as? String,
-              let content = arguments["content"] as? String else {
-            pushResponse(text: "Failed to extract mail object")
-            return
-        }
-        SiriPlusFunctions.sendMail(mail: mail, subject: subject, content: content)
-        pushResponse(text: "Opening mail to \(mail)")
-    }
-
-    // orion:new
-    func handleSystemInfoFunction() {
-        let info = SiriPlusFunctions.getSystemInfo()
-        do {
-            let followUp = try requestAICompletion(message: info, role: "user", allowFunctions: false)
-            if let text = followUp.text, !text.isEmpty {
-                pushResponse(text: text)
-            } else {
-                pushResponse(text: "Unexpected function call")
-            }
-        } catch {
-            let model = PreferenceManager.shared.preferences.getModel()
-            pushResponse(text: "\(model): \(error.localizedDescription)")
-        }
-    }
-
-    // orion:new
-    func handleAddCalendarFunction(with arguments: [String: Any]) {
-        guard let title = arguments["title"] as? String,
-              let startStr = arguments["start"] as? String,
-              let endStr = arguments["end"] as? String else {
-            pushResponse(text: "Failed to extract event object")
-            return
-        }
-
-        let formatter = DateFormatter()
-        formatter.dateFormat = "MM/dd/yy HH:mm"
-        guard let startDate = formatter.date(from: startStr),
-              let endDate = formatter.date(from: endStr) else {
-            pushResponse(text: "Got invalid date format (\(startStr)-\(endStr))")
-            return
-        }
-
-        do {
-            try SiriPlusFunctions.addCalendarEntry(title: title, startDate: startDate, endDate: endDate)
-            pushResponse(text: "Event added to calendar")
-        } catch {
-            pushResponse(text: error.localizedDescription)
-        }
-    }
-
-    // orion:new
-    func handleGetContactsFunction(with arguments: [String: Any]) {
-        guard let name = arguments["name"] as? String else {
-            pushResponse(text: "Failed to extract contact name")
-            return
-        }
-        let contactsInfo = SiriPlusFunctions.getContacts(name: name)
-        AFConnectionHook.toolDepth += 1
-        let allowMoreTools = AFConnectionHook.toolDepth < 3
-        do {
-            AFConnectionHook.completion = try requestAICompletion(message: contactsInfo, role: "user", allowFunctions: allowMoreTools)
-            handleSiriPlusCommand()
-        } catch {
-            let model = PreferenceManager.shared.preferences.getModel()
-            pushResponse(text: "\(model): \(error.localizedDescription)")
-        }
-    }
-
-    // orion:new
-    func handleCallFunction(with arguments: [String: Any]) {
-        guard let phone = arguments["phone"] as? String else {
-            pushResponse(text: "Failed to extract phone number")
-            return
-        }
-        SiriPlusFunctions.call(phone: phone)
-        pushResponse(text: "Calling \(phone)")
-    }
-
-    // orion:new
-    func handleOpenMapsFunction(with arguments: [String: Any]) {
-        guard let destination = arguments["destination"] as? String else {
-            pushResponse(text: "Failed to extract destination")
-            return
-        }
-        SiriPlusFunctions.openMaps(destination: destination)
-        pushResponse(text: "Opening Maps for \(destination)")
     }
 
     // orion:new
@@ -295,8 +362,11 @@ class AFConnectionHook: ClassHook<AFConnection> {
 
         let utterance = SAUIAssistantUtteranceView()
         utterance.text = text
-        // Silence Apple's English Siri TTS when Vietnamese AVSpeechSynthesizer is enabled
-        utterance.speakableText = useVietnameseVoice ? "" : text
+        // Single space prevents iOS 15 Siri from falling back to reading utterance.text in English!
+        utterance.speakableText = useVietnameseVoice ? " " : text
+        if useVietnameseVoice && utterance.responds(to: Selector(("setCanUseServerTTS:"))) {
+            utterance.setValue(false, forKey: "canUseServerTTS")
+        }
 
         let addViews = SAUIAddViews()
         addViews.aceId = UUID().uuidString.lowercased()
@@ -309,8 +379,7 @@ class AFConnectionHook: ClassHook<AFConnection> {
         DispatchQueue.main.async {
             self.orig._handleCommand(addViews, reply: emptyReply)
             if useVietnameseVoice {
-                // Brief delay so Siri finishes releasing its recording audio session before Vietnamese TTS plays
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
                     VietnameseSpeaker.shared.speak(text)
                 }
             }

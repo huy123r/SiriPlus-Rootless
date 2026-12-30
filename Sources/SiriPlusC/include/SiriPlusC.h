@@ -56,10 +56,12 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)startRequestWithText:(NSString *)text;
 @end
 
-// Objective-C helpers for rootless paths and MobileGestalt UDID (used by Managed backend)
+// Objective-C helpers for rootless paths, MobileGestalt UDID, and installed app launching
 @interface ObjCBridge : NSObject
 + (nullable NSString *)getUDID;
 + (NSString *)getRootPath:(NSString *)path;
++ (NSArray<NSDictionary<NSString *, NSString *> *> *)installedApplications;
++ (BOOL)openApplicationWithBundleID:(NSString *)bundleID;
 @end
 
 NS_ASSUME_NONNULL_END

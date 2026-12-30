@@ -22,6 +22,10 @@ struct SPFunctionView: View {
                     .modifier(SPElementStyle())
                 }
 
+                SPFunctionToggleView(iconName: "app.badge", title: "Mở ứng dụng (Open Apps)", bindTo: $preferences.openAppAllowed)
+                SPFunctionToggleView(iconName: "photo", title: "Đọc ảnh mới nhất (Photos Vision)", bindTo: $preferences.readPhotosAllowed)
+                SPFunctionToggleView(iconName: "doc.text", title: "Đọc & tìm tệp PDF/TXT (Files)", bindTo: $preferences.readFilesAllowed)
+
                 SPFunctionToggleView(iconName: "envelope", title: "Send email", bindTo: $preferences.sendMailAllowed)
                 SPFunctionToggleView(iconName: "gearshape", title: "System info", bindTo: $preferences.sysInfoAllowed)
                 SPFunctionToggleView(iconName: "calendar", title: "Add calendar entry", bindTo: $preferences.calendarEntryAllowed)

@@ -13,7 +13,7 @@ struct Settings {
     var tweakEnabled: Bool = true
     var apiKey: String = ""
     var customInstructions: String = ""
-    var contextLength: Int = 1024
+    var contextLength: Int = 2048
     var temperature: Double = 0.7
     var selectedBackend: String = "Advanced"
     var selectedAI: String = "Gemini"
@@ -26,17 +26,23 @@ struct Settings {
     var customBaseURL: String = ""
     var customModel: String = ""
 
-    // Vietnamese defaults (v1.3)
+    // Vietnamese voice, speed & floating assistant panel (v2.0)
     var vietnameseMode: Bool = true
     var vietnameseVoice: Bool = true
+    var ttsEngine: String = "Google" // "Google" (natural online + iOS fallback) or "iOS" (offline Linh)
+    var speechRate: Double = 1.05     // 0.8 ... 1.5
+    var showFloatingButton: Bool = true
 
-    // Device tool permissions (original keys)
+    // Device tool permissions (original + v2.0 tools)
     var sendMailAllowed: Bool = false
     var sysInfoAllowed: Bool = false
     var calendarEntryAllowed: Bool = false
     var accessContactsAllowed: Bool = false
     var phoneCallAllowed: Bool = false
     var openMapsAllowed: Bool = false
+    var openAppAllowed: Bool = true
+    var readPhotosAllowed: Bool = true
+    var readFilesAllowed: Bool = true
 
     init() {}
 
@@ -49,7 +55,7 @@ struct Settings {
         } else if let ctxInt = dictionary["contextLength"] as? Int {
             self.contextLength = ctxInt
         } else {
-            self.contextLength = 1024
+            self.contextLength = 2048
         }
         self.temperature = dictionary["temperature"] as? Double ?? 0.7
         self.selectedBackend = dictionary["selectedBackend"] as? String ?? "Advanced"
@@ -60,8 +66,12 @@ struct Settings {
         self.openRouterModel = Settings.nonEmpty(dictionary["openRouterModel"] as? String, fallback: "openrouter/free")
         self.customBaseURL = (dictionary["customBaseURL"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         self.customModel = (dictionary["customModel"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+
         self.vietnameseMode = dictionary["vietnameseMode"] as? Bool ?? true
         self.vietnameseVoice = dictionary["vietnameseVoice"] as? Bool ?? true
+        self.ttsEngine = Settings.nonEmpty(dictionary["ttsEngine"] as? String, fallback: "Google")
+        self.speechRate = min(1.5, max(0.8, dictionary["speechRate"] as? Double ?? 1.05))
+        self.showFloatingButton = dictionary["showFloatingButton"] as? Bool ?? true
 
         self.sendMailAllowed = dictionary["sendMailAllowed"] as? Bool ?? false
         self.sysInfoAllowed = dictionary["sysInfoAllowed"] as? Bool ?? false
@@ -69,6 +79,16 @@ struct Settings {
         self.accessContactsAllowed = dictionary["accessContactsAllowed"] as? Bool ?? false
         self.phoneCallAllowed = dictionary["phoneCallAllowed"] as? Bool ?? false
         self.openMapsAllowed = dictionary["openMapsAllowed"] as? Bool ?? false
+        self.openAppAllowed = dictionary["openAppAllowed"] as? Bool ?? true
+        self.readPhotosAllowed = dictionary["readPhotosAllowed"] as? Bool ?? true
+        self.readFilesAllowed = dictionary["readFilesAllowed"] as? Bool ?? true
+    }
+
+    private static func nonEmpty(_ value: String?, fallback: String) -> String {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return fallback
+        }
+        return trimmed
     }
 
     func systemPrompt(includeDeviceTools: Bool = true) -> String {
@@ -79,19 +99,14 @@ struct Settings {
         let suffix = extra.isEmpty ? "" : " \(extra)"
 
         if vietnameseMode {
-            let toolNote = includeDeviceTools ? "Bạn có thể tương tác trực tiếp với thiết bị của người dùng. " : ""
-            return "Bạn là trợ lý AI SiriPlus. Luôn trả lời ngắn gọn, tự nhiên, rõ ràng bằng tiếng Việt (chỉ dùng ngôn ngữ khác nếu người dùng yêu cầu). Không dùng ký tự markdown như ** hay #. \(toolNote)Thời gian hiện tại (MM/dd/yy HH:mm): \(dateString).\(suffix)"
+            let toolNote = includeDeviceTools
+                ? "Bạn có thể tương tác trực tiếp với thiết bị iPhone (mở ứng dụng, đọc ảnh mới nhất, đọc tệp/PDF, danh bạ, lịch, gọi điện, bản đồ, thông tin máy). Khi người dùng yêu cầu mở app, đọc ảnh hoặc đọc tệp, hãy gọi công cụ tương ứng. "
+                : ""
+            return "Bạn là trợ lý AI SiriPlus. Luôn trả lời ngắn gọn, tự nhiên, rõ ràng, đúng trọng tâm bằng tiếng Việt (chỉ dùng ngôn ngữ khác nếu người dùng yêu cầu). Không dùng ký tự markdown như **, *, #, `. \(toolNote)Thời gian hiện tại (MM/dd/yy HH:mm): \(dateString).\(suffix)"
         } else {
             let toolNote = includeDeviceTools ? "You can directly interact with the users device. " : ""
             return "You provide concise, brief, clear but short answers. \(toolNote)Time (MM/dd/yy HH:mm): \(dateString).\(suffix)"
         }
-    }
-
-    private static func nonEmpty(_ value: String?, fallback: String) -> String {
-        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
-            return fallback
-        }
-        return trimmed
     }
 
     func getModel() -> String {
@@ -176,18 +191,9 @@ struct Settings {
                     "parameters": [
                         "type": "object",
                         "properties": [
-                            "mail": [
-                                "type": "string",
-                                "description": "recipient mail address"
-                            ],
-                            "subject": [
-                                "type": "string",
-                                "description": "email subject"
-                            ],
-                            "content": [
-                                "type": "string",
-                                "description": "html formatted content"
-                            ]
+                            "mail": ["type": "string", "description": "recipient mail address"],
+                            "subject": ["type": "string", "description": "email subject"],
+                            "content": ["type": "string", "description": "html formatted content"]
                         ],
                         "required": ["mail", "subject", "content"]
                     ]
@@ -218,18 +224,9 @@ struct Settings {
                     "parameters": [
                         "type": "object",
                         "properties": [
-                            "title": [
-                                "type": "string",
-                                "description": "event title"
-                            ],
-                            "start": [
-                                "type": "string",
-                                "description": "start date in format \"MM/dd/yy HH:mm\""
-                            ],
-                            "end": [
-                                "type": "string",
-                                "description": "end date in format \"MM/dd/yy HH:mm\""
-                            ]
+                            "title": ["type": "string", "description": "event title"],
+                            "start": ["type": "string", "description": "start date in format \"MM/dd/yy HH:mm\""],
+                            "end": ["type": "string", "description": "end date in format \"MM/dd/yy HH:mm\""]
                         ],
                         "required": ["title", "start", "end"]
                     ]
@@ -246,10 +243,7 @@ struct Settings {
                     "parameters": [
                         "type": "object",
                         "properties": [
-                            "name": [
-                                "type": "string",
-                                "description": "contact name to search for"
-                            ]
+                            "name": ["type": "string", "description": "contact name to search for"]
                         ],
                         "required": ["name"]
                     ]
@@ -266,10 +260,7 @@ struct Settings {
                     "parameters": [
                         "type": "object",
                         "properties": [
-                            "phone": [
-                                "type": "string",
-                                "description": "phone number to call"
-                            ]
+                            "phone": ["type": "string", "description": "phone number to call"]
                         ],
                         "required": ["phone"]
                     ]
@@ -286,12 +277,74 @@ struct Settings {
                     "parameters": [
                         "type": "object",
                         "properties": [
-                            "destination": [
-                                "type": "string",
-                                "description": "destination to navigate to"
-                            ]
+                            "destination": ["type": "string", "description": "destination to navigate to"]
                         ],
                         "required": ["destination"]
+                    ]
+                ]
+            ])
+        }
+
+        if openAppAllowed {
+            functions.append([
+                "type": "function",
+                "function": [
+                    "name": "open_app",
+                    "description": "Opens an installed application on the iPhone by name (e.g. Zalo, YouTube, Facebook, Safari, Settings, Notes, Photos, Camera, TikTok)",
+                    "parameters": [
+                        "type": "object",
+                        "properties": [
+                            "app_name": ["type": "string", "description": "Name or bundle ID of the app to open"]
+                        ],
+                        "required": ["app_name"]
+                    ]
+                ]
+            ])
+        }
+
+        if readPhotosAllowed {
+            functions.append([
+                "type": "function",
+                "function": [
+                    "name": "read_latest_photo",
+                    "description": "Reads and analyzes the most recent photo or screenshot saved in the iPhone Photos library (OCR text, describe, translate, solve)",
+                    "parameters": [
+                        "type": "object",
+                        "properties": [
+                            "question": ["type": "string", "description": "What the user wants to know about the latest photo"]
+                        ],
+                        "required": ["question"]
+                    ]
+                ]
+            ])
+        }
+
+        if readFilesAllowed {
+            functions.append([
+                "type": "function",
+                "function": [
+                    "name": "list_files",
+                    "description": "Lists recent files in Documents, Downloads, or iCloud Drive on the iPhone",
+                    "parameters": [
+                        "type": "object",
+                        "properties": [
+                            "query": ["type": "string", "description": "Optional filename keyword filter"]
+                        ]
+                    ]
+                ]
+            ])
+
+            functions.append([
+                "type": "function",
+                "function": [
+                    "name": "read_file",
+                    "description": "Reads the text content of a file (PDF, TXT, MD, JSON, CSV, LOG, code) on the iPhone by filename or path",
+                    "parameters": [
+                        "type": "object",
+                        "properties": [
+                            "filename": ["type": "string", "description": "Filename or full path of the file to read"]
+                        ],
+                        "required": ["filename"]
                     ]
                 ]
             ])
