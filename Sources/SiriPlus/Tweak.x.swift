@@ -19,9 +19,9 @@ final class SiriPlus: Tweak {
                 ChatGPTAPI.shared.resetChat()
                 GeminiAPI.shared.resetChat()
                 ManagedAPI.shared.resetChat()
-                JarvisBrain.shared.clearHistory()
+                PersonalDataStore.shared.clearHistory()
                 VietnameseSpeaker.shared.stop()
-                NSLog("[SiriPlus] Jarvis chat reset")
+                NSLog("[SiriPlus] Chat history reset")
             },
             "com.uckermark.siriplus/reset" as CFString,
             nil,
@@ -48,10 +48,24 @@ final class SiriPlus: Tweak {
             { _, _, _, _, _ in
                 guard Bundle.main.bundleIdentifier == "com.apple.springboard" else { return }
                 DispatchQueue.main.async {
-                    SiriPlusOverlayManager.shared.openAssistantPanel()
+                    SiriPlusOverlayManager.shared.openAssistantPanel(initialTab: 0)
                 }
             },
             "com.uckermark.siriplus/open_panel" as CFString,
+            nil,
+            .deliverImmediately
+        )
+
+        CFNotificationCenterAddObserver(
+            center,
+            observer,
+            { _, _, _, _, _ in
+                guard Bundle.main.bundleIdentifier == "com.apple.springboard" else { return }
+                DispatchQueue.main.async {
+                    SiriPlusOverlayManager.shared.openAssistantPanel(initialTab: 1)
+                }
+            },
+            "com.uckermark.siriplus/open_data_hub" as CFString,
             nil,
             .deliverImmediately
         )
@@ -73,26 +87,25 @@ final class SiriPlus: Tweak {
     }
 }
 
-// MARK: - Shared J.A.R.V.I.S. AI + Memory + Tool Execution Engine
+// MARK: - Shared SiriPlus AI + Personal Data + Tool Execution Engine
 
 enum SiriPlusEngine {
 
     static func runTextPrompt(_ prompt: String, imageData: Data? = nil, fileAttachment: (name: String, content: String)? = nil) -> String {
-        let stripped = stripWakeWord(from: prompt)
+        let stripped = SiriPlusFunctions.correctVietnameseSTTQuirks(stripWakeWord(from: prompt))
         var finalPrompt = stripped
         if let file = fileAttachment {
             let fileHeader = "[Nội dung tệp đính kèm: \(file.name)]\n\(file.content)\n\n"
             if finalPrompt.isEmpty {
-                finalPrompt = fileHeader + "Hãy phân tích và tóm tắt ngắn gọn các ý chính của tệp trên bằng tiếng Việt."
+                finalPrompt = fileHeader + "Hãy phân tích và tóm tắt ngắn gọn, rõ ràng các ý chính của tệp trên bằng tiếng Việt để đọc thành tiếng."
             } else {
-                finalPrompt = fileHeader + "Yêu cầu của ngài: \(finalPrompt)"
+                finalPrompt = fileHeader + "Yêu cầu của người dùng: \(finalPrompt)"
             }
         }
 
         let settings = PreferenceManager.shared.preferences
 
-        // Fast deterministic Vietnamese intent router for direct app launch & live weather
-        // (zero latency, handles STT phonetic quirks, and guarantees weather NEVER misfires open_maps!)
+        // Deterministic Vietnamese Intent Guard for App Launch, Grounded Timetable/Document Q&A, and Live Weather
         if imageData == nil && fileAttachment == nil && !stripped.isEmpty {
             if let direct = SiriPlusFunctions.detectDirectIntent(from: stripped, settings: settings) {
                 switch direct {
@@ -103,13 +116,45 @@ enum SiriPlusEngine {
                     let reply: String
                     if opened {
                         SiriPlusOverlayManager.shared.dismissPanelIfOpen()
-                        reply = settings.jarvisPersona ? "Thưa ngài, tôi đang mở \(displayName)." : "Đã mở \(displayName) cho bạn."
+                        reply = "Đã mở \(displayName) cho bạn."
                     } else {
                         reply = "Không thể mở \(displayName) (\(bundleID))."
                     }
                     if settings.brainMemoryAllowed {
-                        JarvisBrain.shared.appendHistory(role: "user", text: stripped)
-                        JarvisBrain.shared.appendHistory(role: "assistant", text: reply)
+                        PersonalDataStore.shared.appendHistory(role: "user", text: stripped)
+                        PersonalDataStore.shared.appendHistory(role: "assistant", text: reply)
+                    }
+                    return reply
+
+                case .personalDocument(let doc):
+                    let dateGuide = Settings.vietnameseDateContext()
+                    let groundedPrompt = """
+                    \(dateGuide)
+                    [TÀI LIỆU GỐC TRONG KHO DỮ LIỆU CÁ NHÂN: \(doc.title)]
+                    \(doc.extractedContent)
+
+                    Câu hỏi của người dùng: \(stripped)
+                    Yêu cầu BẮT BUỘC:
+                    - CHỈ trả lời đúng theo dữ liệu trong tài liệu gốc ở trên, tuyệt đối KHÔNG bịa thêm hoặc thay đổi bất kỳ môn học, tiết học, ngày tháng hay tên giáo viên nào.
+                    - Nếu câu hỏi về "hôm nay" hoặc "ngày mai", hãy đối chiếu chính xác với thứ/ngày đã cho ở dòng đầu.
+                    - Nếu tài liệu có mục chú thích viết tắt (như GDQP, GDTC, T.Anh, SHCD, CD...), hãy đọc đầy đủ tên môn cho dễ nghe.
+                    - Trình bày ngắn gọn, rõ ràng, tự nhiên bằng tiếng Việt (không dùng ký tự **, *, #, `).
+                    """
+                    let reply: String
+                    do {
+                        let ans = try requestTextCompletion(
+                            message: groundedPrompt,
+                            role: "user",
+                            allowFunctions: false,
+                            overrideTemperature: 0.15
+                        )
+                        reply = ans.text ?? doc.extractedContent
+                    } catch {
+                        reply = "\(settings.getModel()): \(error.localizedDescription)"
+                    }
+                    if settings.brainMemoryAllowed {
+                        PersonalDataStore.shared.appendHistory(role: "user", text: stripped)
+                        PersonalDataStore.shared.appendHistory(role: "assistant", text: reply)
                     }
                     return reply
 
@@ -119,15 +164,16 @@ enum SiriPlusEngine {
                     if let followUp = try? requestTextCompletion(
                         message: "Câu hỏi của người dùng: \(stripped)\n[Dữ liệu thời tiết thực tế]\n\(weatherData)\nHãy trả lời ngắn gọn, tự nhiên, dễ nghe bằng tiếng Việt (không gọi công cụ nào khác).",
                         role: "user",
-                        allowFunctions: false
+                        allowFunctions: false,
+                        overrideTemperature: 0.25
                     ), let text = followUp.text, !text.isEmpty {
                         reply = text
                     } else {
                         reply = weatherData
                     }
                     if settings.brainMemoryAllowed {
-                        JarvisBrain.shared.appendHistory(role: "user", text: stripped)
-                        JarvisBrain.shared.appendHistory(role: "assistant", text: reply)
+                        PersonalDataStore.shared.appendHistory(role: "user", text: stripped)
+                        PersonalDataStore.shared.appendHistory(role: "assistant", text: reply)
                     }
                     return reply
                 }
@@ -139,14 +185,14 @@ enum SiriPlusEngine {
             if let imageData = imageData {
                 result = try requestVisionCompletion(prompt: finalPrompt, imageData: imageData)
             } else {
-                guard !finalPrompt.isEmpty else { return "Tôi chưa nhận được nội dung câu hỏi." }
+                guard !finalPrompt.isEmpty else { return "Mình chưa nhận được nội dung câu hỏi của bạn." }
                 result = try requestTextCompletion(message: finalPrompt, role: "user", allowFunctions: true)
             }
             let reply = resolveCompletion(result, depth: 0)
             if settings.brainMemoryAllowed {
                 let userLabel = stripped.isEmpty ? (fileAttachment?.name ?? "[Ảnh]") : stripped
-                JarvisBrain.shared.appendHistory(role: "user", text: userLabel)
-                JarvisBrain.shared.appendHistory(role: "assistant", text: reply)
+                PersonalDataStore.shared.appendHistory(role: "user", text: userLabel)
+                PersonalDataStore.shared.appendHistory(role: "assistant", text: reply)
             }
             return reply
         } catch {
@@ -160,12 +206,13 @@ enum SiriPlusEngine {
         let activeBackend = settings.getModel()
 
         do {
-            // Prefer Groq Whisper-large-v3 when available for deterministic transcript visibility + direct intent routing
-            let useGeminiAudioDirectly = (activeBackend == "Gemini") || (settings.apiKey(for: "Groq").isEmpty && settings.apiKey(for: "ChatGPT").isEmpty && !settings.apiKey(for: "Gemini").isEmpty)
+            // Prefer Groq Whisper-large-v3 when available for visible transcript + deterministic intent/timetable grounding
+            let useGeminiAudioDirectly = (activeBackend == "Gemini") && settings.apiKey(for: "Groq").isEmpty
+                || (settings.apiKey(for: "Groq").isEmpty && settings.apiKey(for: "ChatGPT").isEmpty && !settings.apiKey(for: "Gemini").isEmpty)
             if useGeminiAudioDirectly {
-                var promptHint = ""
+                var promptHint = Settings.vietnameseDateContext() + "\n"
                 if let file = fileAttachment {
-                    promptHint = "[Nội dung tệp đính kèm: \(file.name)]\n\(file.content)\n\nNghe yêu cầu bằng giọng nói tiếng Việt trong tệp âm thanh và trả lời dựa trên tệp đính kèm."
+                    promptHint += "[Nội dung tệp đính kèm: \(file.name)]\n\(file.content)\n\nNghe yêu cầu bằng giọng nói tiếng Việt trong tệp âm thanh và trả lời dựa trên tệp đính kèm."
                 }
                 let result = try GeminiAPI.shared.getMultimodalCompletion(
                     prompt: promptHint,
@@ -176,15 +223,15 @@ enum SiriPlusEngine {
                 )
                 let reply = resolveCompletion(result, depth: 0)
                 if settings.brainMemoryAllowed {
-                    JarvisBrain.shared.appendHistory(role: "user", text: "[Lệnh thoại Tiếng Việt]")
-                    JarvisBrain.shared.appendHistory(role: "assistant", text: reply)
+                    PersonalDataStore.shared.appendHistory(role: "user", text: "[Lệnh thoại Tiếng Việt]")
+                    PersonalDataStore.shared.appendHistory(role: "assistant", text: reply)
                 }
                 return (nil, reply)
             } else {
                 let rawTranscript = try ChatGPTAPI.shared.transcribeAudio(audioData: audioData, filename: "voice.wav", mimeType: "audio/wav")
                 let transcript = stripWakeWord(from: rawTranscript)
                 guard !transcript.isEmpty else {
-                    return (nil, "Tôi chưa nghe rõ lời nói. Bạn vui lòng nói rõ và gần micro hơn một chút nhé.")
+                    return (nil, "Mình chưa nghe rõ lời nói. Bạn vui lòng nói rõ và gần micro hơn một chút nhé.")
                 }
                 let reply = runTextPrompt(transcript, imageData: imageData, fileAttachment: fileAttachment)
                 return (transcript, reply)
@@ -194,10 +241,10 @@ enum SiriPlusEngine {
         }
     }
 
-    // Extract structured Vietnamese text from an image (e.g., timetable/schedule) and save permanently into Jarvis Brain
-    static func ingestImageToBrain(title: String, imageData: Data) -> (item: JarvisBrainItem?, message: String) {
+    // Extract full structured Vietnamese text from an image and save permanently into Kho Dữ Liệu Cá Nhân
+    static func ingestImageToPersonalData(title: String, imageData: Data) -> (item: SavedDocumentItem?, message: String) {
         let extractPrompt = """
-        Hãy trích xuất TOÀN BỘ văn bản, bảng biểu, lịch học / thời khóa biểu (ghi rõ từng thứ trong tuần: Thứ Hai, Thứ Ba, Thứ Tư, Thứ Năm, Thứ Sáu, Thứ Bảy, Chủ Nhật, từng tiết/giờ và môn học nếu có) từ hình ảnh này thật chính xác và đầy đủ bằng tiếng Việt. Không bỏ sót thông tin.
+        Hãy trích xuất TOÀN BỘ văn bản, bảng biểu, lịch học / thời khóa biểu (ghi rõ từng thứ trong tuần: Thứ Hai, Thứ Ba, Thứ Tư, Thứ Năm, Thứ Sáu, Thứ Bảy, Chủ Nhật, từng tiết/giờ, môn học và giáo viên nếu có) từ hình ảnh này thật chính xác và đầy đủ bằng tiếng Việt. Không bỏ sót thông tin.
         """
         do {
             let vision = try requestVisionCompletion(prompt: extractPrompt, imageData: imageData)
@@ -206,40 +253,40 @@ enum SiriPlusEngine {
                 return (nil, "Không trích xuất được nội dung từ ảnh.")
             }
             let summary = String(extracted.replacingOccurrences(of: "\n", with: " ").prefix(140))
-            let saved = JarvisBrain.shared.saveKnowledgeItem(
+            let saved = PersonalDataStore.shared.saveDocument(
                 title: title,
                 kind: "image",
                 summary: summary,
                 extractedContent: extracted,
                 rawImageData: imageData
             )
-            return (saved, "Thưa ngài, tôi đã phân tích và lưu '\(saved.title)' vào Trí não Jarvis thành công.")
+            return (saved, "Đã trích xuất và nạp ảnh '\(saved.title)' vào Kho Dữ Liệu Cá Nhân thành công.")
         } catch {
-            return (nil, "Lỗi phân tích ảnh để lưu vào Trí não: \(error.localizedDescription)")
+            return (nil, "Lỗi phân tích ảnh để nạp dữ liệu: \(error.localizedDescription)")
         }
     }
 
-    static func ingestFileToBrain(title: String, content: String) -> (item: JarvisBrainItem, message: String) {
+    static func ingestFileToPersonalData(title: String, content: String) -> (item: SavedDocumentItem, message: String) {
         let summary = String(content.replacingOccurrences(of: "\n", with: " ").prefix(140))
-        let saved = JarvisBrain.shared.saveKnowledgeItem(
+        let saved = PersonalDataStore.shared.saveDocument(
             title: title,
             kind: "file",
             summary: summary,
             extractedContent: content,
             rawImageData: nil
         )
-        return (saved, "Thưa ngài, tôi đã lưu tài liệu '\(saved.title)' (\(content.count) ký tự) vào Trí não Jarvis.")
+        return (saved, "Đã nạp tệp '\(saved.title)' (\(content.count) ký tự) vào Kho Dữ Liệu Cá Nhân.")
     }
 
-    static func requestTextCompletion(message: String, role: String, allowFunctions: Bool) throws -> AICompletionResult {
+    static func requestTextCompletion(message: String, role: String, allowFunctions: Bool, overrideTemperature: Double? = nil) throws -> AICompletionResult {
         let activeBackend = PreferenceManager.shared.preferences.getModel()
         switch activeBackend {
         case "Managed":
             return try ManagedAPI.shared.getCompletion(message: message, role: role, allowFunctions: allowFunctions)
         case "Gemini":
-            return try GeminiAPI.shared.getCompletion(message: message, role: role, allowFunctions: allowFunctions)
+            return try GeminiAPI.shared.getCompletion(message: message, role: role, allowFunctions: allowFunctions, overrideTemperature: overrideTemperature)
         default:
-            return try ChatGPTAPI.shared.getCompletion(message: message, role: role, allowFunctions: allowFunctions)
+            return try ChatGPTAPI.shared.getCompletion(message: message, role: role, allowFunctions: allowFunctions, overrideTemperature: overrideTemperature)
         }
     }
 
@@ -255,7 +302,6 @@ enum SiriPlusEngine {
             do {
                 return try ChatGPTAPI.shared.getVisionCompletion(prompt: prompt, imageData: imageData)
             } catch {
-                // If Groq/OpenRouter vision fails and user also saved a Gemini key, fall back seamlessly to Gemini Vision
                 if !settings.apiKey(for: "Gemini").isEmpty {
                     return try GeminiAPI.shared.getMultimodalCompletion(prompt: prompt, imageData: imageData, allowFunctions: false)
                 }
@@ -269,7 +315,7 @@ enum SiriPlusEngine {
             if let text = result.text, !text.isEmpty {
                 return text
             }
-            return "Thưa ngài, tôi chưa nhận được phản hồi từ hệ thống."
+            return "Mình chưa nhận được phản hồi từ hệ thống AI."
         }
 
         let args = result.functionArguments ?? [:]
@@ -278,7 +324,7 @@ enum SiriPlusEngine {
             let city = args["city"] as? String
             let weatherData = SiriPlusFunctions.getWeather(city: city)
             do {
-                let followUp = try requestTextCompletion(message: "[Dữ liệu thời tiết thực tế]\n\(weatherData)\nHãy báo cáo lại ngắn gọn, tự nhiên cho ngài.", role: "user", allowFunctions: false)
+                let followUp = try requestTextCompletion(message: "[Dữ liệu thời tiết thực tế]\n\(weatherData)\nHãy báo cáo lại ngắn gọn, tự nhiên bằng tiếng Việt.", role: "user", allowFunctions: false, overrideTemperature: 0.25)
                 return followUp.text ?? weatherData
             } catch {
                 return weatherData
@@ -290,41 +336,41 @@ enum SiriPlusEngine {
             }
             let searchData = SiriPlusFunctions.webSearch(query: query)
             do {
-                let followUp = try requestTextCompletion(message: "[Kết quả tra cứu]\n\(searchData)\nHãy tổng hợp câu trả lời ngắn gọn, chính xác bằng tiếng Việt.", role: "user", allowFunctions: false)
+                let followUp = try requestTextCompletion(message: "[Kết quả tra cứu]\n\(searchData)\nHãy tổng hợp câu trả lời ngắn gọn, chính xác bằng tiếng Việt.", role: "user", allowFunctions: false, overrideTemperature: 0.25)
                 return followUp.text ?? searchData
             } catch {
                 return searchData
             }
 
-        case "remember_fact":
-            guard let fact = args["fact"] as? String else {
+        case "save_personal_note", "remember_fact":
+            guard let fact = (args["note"] as? String) ?? (args["fact"] as? String) else {
                 return "Không trích xuất được thông tin cần ghi nhớ."
             }
-            return JarvisBrain.shared.addFact(fact)
+            return PersonalDataStore.shared.addNote(fact)
 
-        case "forget_fact":
+        case "forget_personal_note", "forget_fact":
             guard let keyword = args["keyword"] as? String else {
                 return "Chưa xác định thông tin cần xóa."
             }
-            return JarvisBrain.shared.forgetFact(matching: keyword)
+            return PersonalDataStore.shared.forgetNote(matching: keyword)
 
-        case "list_brain_items":
-            let list = JarvisBrain.shared.listItemsSummary()
+        case "list_personal_documents", "list_brain_items":
+            let list = PersonalDataStore.shared.listDocumentsSummary()
             do {
-                let followUp = try requestTextCompletion(message: "[Kho dữ liệu Trí não Jarvis]\n\(list)\nHãy báo cáo ngắn gọn cho ngài.", role: "user", allowFunctions: false)
+                let followUp = try requestTextCompletion(message: "[Kho Dữ Liệu Cá Nhân]\n\(list)\nHãy liệt kê ngắn gọn cho người dùng.", role: "user", allowFunctions: false, overrideTemperature: 0.2)
                 return followUp.text ?? list
             } catch {
                 return list
             }
 
-        case "read_brain_item":
+        case "read_personal_document", "read_brain_item":
             let query = (args["query"] as? String) ?? ""
-            guard let item = JarvisBrain.shared.findItem(matching: query) else {
-                return "Thưa ngài, tôi không tìm thấy dữ liệu nào khớp với '\(query)' trong Trí não Jarvis. Ngài có thể mở mục Trí não để lưu ảnh hoặc tệp vào."
+            guard let item = PersonalDataStore.shared.findDocument(matching: query) else {
+                return "Mình không tìm thấy tài liệu nào khớp với '\(query)' trong Kho Dữ Liệu Cá Nhân. Bạn có thể mở mục Kho Dữ Liệu để nạp ảnh hoặc tệp TXT, PDF vào."
             }
-            let payload = "[Dữ liệu đã lưu trong Trí não Jarvis — \(item.title) (lưu lúc \(item.createdAt))]\n\(item.extractedContent)\nHãy trả lời chính xác yêu cầu của ngài dựa trên dữ liệu này."
+            let payload = "\(Settings.vietnameseDateContext())\n[Tài liệu đã nạp — \(item.title) (nạp lúc \(item.createdAt))]\n\(item.extractedContent)\nHãy trả lời chính xác theo nội dung gốc của tài liệu này, tuyệt đối không bịa thêm."
             do {
-                let followUp = try requestTextCompletion(message: payload, role: "user", allowFunctions: false)
+                let followUp = try requestTextCompletion(message: payload, role: "user", allowFunctions: false, overrideTemperature: 0.15)
                 return followUp.text ?? item.extractedContent
             } catch {
                 return item.extractedContent
@@ -336,7 +382,6 @@ enum SiriPlusEngine {
             }
             let outcome = SiriPlusFunctions.openApp(named: appName)
             if outcome.opened {
-                // Smoothly collapse HUD card so the launched app is immediately unobstructed
                 SiriPlusOverlayManager.shared.dismissPanelIfOpen()
             }
             return outcome.message
@@ -357,7 +402,7 @@ enum SiriPlusEngine {
             let query = args["query"] as? String
             let listing = SiriPlusFunctions.listUserFiles(query: query)
             do {
-                let followUp = try requestTextCompletion(message: "Danh sách tệp trên iPhone:\n\(listing)", role: "user", allowFunctions: false)
+                let followUp = try requestTextCompletion(message: "Danh sách tệp trên iPhone:\n\(listing)", role: "user", allowFunctions: false, overrideTemperature: 0.2)
                 return followUp.text ?? listing
             } catch {
                 return listing
@@ -369,7 +414,7 @@ enum SiriPlusEngine {
             }
             let content = SiriPlusFunctions.findAndReadFile(named: filename)
             do {
-                let followUp = try requestTextCompletion(message: content, role: "user", allowFunctions: false)
+                let followUp = try requestTextCompletion(message: content, role: "user", allowFunctions: false, overrideTemperature: 0.2)
                 return followUp.text ?? content
             } catch {
                 return content
@@ -379,15 +424,15 @@ enum SiriPlusEngine {
             guard let mail = args["mail"] as? String,
                   let subject = args["subject"] as? String,
                   let content = args["content"] as? String else {
-                return "Không trích xuất được thông tin email."
+                return "Không trích xuất được thông tin thư điện tử."
             }
             SiriPlusFunctions.sendMail(mail: mail, subject: subject, content: content)
-            return "Thưa ngài, đang mở soạn thư tới \(mail)."
+            return "Đang mở soạn thư tới \(mail)."
 
         case "sys_info":
             let info = SiriPlusFunctions.getSystemInfo()
             do {
-                let followUp = try requestTextCompletion(message: info, role: "user", allowFunctions: false)
+                let followUp = try requestTextCompletion(message: info, role: "user", allowFunctions: false, overrideTemperature: 0.2)
                 return followUp.text ?? info
             } catch {
                 return info
@@ -407,7 +452,7 @@ enum SiriPlusEngine {
             }
             do {
                 try SiriPlusFunctions.addCalendarEntry(title: title, startDate: startDate, endDate: endDate)
-                return "Thưa ngài, tôi đã thêm sự kiện '\(title)' vào lịch."
+                return "Đã thêm sự kiện '\(title)' vào lịch cho bạn."
             } catch {
                 return error.localizedDescription
             }
@@ -429,14 +474,14 @@ enum SiriPlusEngine {
                 return "Không trích xuất được số điện thoại."
             }
             SiriPlusFunctions.call(phone: phone)
-            return "Thưa ngài, đang thực hiện cuộc gọi tới \(phone)."
+            return "Đang thực hiện cuộc gọi tới \(phone)."
 
         case "open_maps":
             guard let destination = args["destination"] as? String else {
                 return "Không trích xuất được địa điểm."
             }
             SiriPlusFunctions.openMaps(destination: destination)
-            return "Thưa ngài, đang mở Bản đồ tới \(destination)."
+            return "Đang mở Bản đồ chỉ đường tới \(destination)."
 
         default:
             return "Công cụ '\(functionName)' chưa được hỗ trợ."
@@ -463,8 +508,7 @@ private func extractSpeechText(from speechRecognized: SASSpeechRecognized) -> St
 }
 
 func stripWakeWord(from text: String) -> String {
-    // Strip "Hey Siri", "Hey Jarvis", "Jarvis", "Ê Jarvis" cleanly from start of utterances
-    guard let regex = try? NSRegularExpression(pattern: "(?i)^\\s*(?:(?:hey|ê|này|ok)\\s+)?(?:siri|jarvis)[\\s,.:!?-]*", options: []) else {
+    guard let regex = try? NSRegularExpression(pattern: "(?i)^\\s*(?:(?:hey|ê|này|ok)\\s+)?siri(?:\\s+plus)?[\\s,.:!?-]*", options: []) else {
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
     let range = NSRange(location: 0, length: text.utf16.count)
@@ -487,7 +531,7 @@ class AFConnectionHook: ClassHook<AFConnection> {
         DispatchQueue.global(qos: .userInitiated).async {
             let cleaned = stripWakeWord(from: extractedText)
             guard !cleaned.isEmpty else {
-                self.pushResponse(text: "Thưa ngài, tôi đang lắng nghe.")
+                self.pushResponse(text: "Mình đang lắng nghe bạn đây.")
                 return
             }
             let reply = SiriPlusEngine.runTextPrompt(cleaned)
@@ -500,7 +544,7 @@ class AFConnectionHook: ClassHook<AFConnection> {
             orig._handleCommand(command, reply: reply)
             return
         }
-        NSLog("[SiriPlus] Command of type %@ stopped (%@)", String(describing: type(of: command)), String(describing: command))
+        NSLog("[SiriPlus] Command of type %@ stopped", String(describing: type(of: command)))
     }
 
     func _invokeRequestTimeout(forReason reason: Any) {
@@ -521,7 +565,7 @@ class AFConnectionHook: ClassHook<AFConnection> {
         DispatchQueue.global(qos: .userInitiated).async {
             let cleaned = stripWakeWord(from: text)
             guard !cleaned.isEmpty else {
-                self.pushResponse(text: "Thưa ngài, tôi đang lắng nghe.")
+                self.pushResponse(text: "Mình đang lắng nghe bạn đây.")
                 return
             }
             let reply = SiriPlusEngine.runTextPrompt(cleaned)

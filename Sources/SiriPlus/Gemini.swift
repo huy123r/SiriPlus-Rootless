@@ -17,12 +17,13 @@ final class GeminiAPI {
         lock.unlock()
     }
 
-    func getCompletion(message: String, role: String = "user", allowFunctions: Bool = true) throws -> AICompletionResult {
+    func getCompletion(message: String, role: String = "user", allowFunctions: Bool = true, overrideTemperature: Double? = nil) throws -> AICompletionResult {
         return try sendTurn(
             parts: [["text": message]],
             historyText: message,
             role: role,
-            allowFunctions: allowFunctions
+            allowFunctions: allowFunctions,
+            overrideTemperature: overrideTemperature
         )
     }
 
@@ -64,7 +65,7 @@ final class GeminiAPI {
         } else if audioData != nil && imageData != nil {
             effectivePrompt = "Nghe thật kỹ giọng nói tiếng Việt trong tệp âm thanh và trả lời chính xác dựa trên hình ảnh đính kèm."
         } else if audioData != nil {
-            effectivePrompt = "Nghe thật kỹ câu nói tiếng Việt của người dùng trong tệp âm thanh (bỏ qua từ gọi 'Hey Jarvis' hoặc 'Jarvis'). Nếu yêu cầu hỏi thời tiết/nhiệt độ, mở ứng dụng, tra thời khóa biểu/tệp trong Trí não hoặc ghi nhớ thông tin, hãy gọi đúng công cụ tương ứng ngay lập tức."
+            effectivePrompt = "Nghe thật kỹ câu nói tiếng Việt của người dùng trong tệp âm thanh. Nếu yêu cầu hỏi thời khóa biểu/tài liệu đã nạp trong Kho Dữ Liệu Cá Nhân, hãy trả lời chính xác từng chi tiết theo đúng tài liệu (tuyệt đối không bịa thêm). Nếu hỏi thời tiết/nhiệt độ hoặc mở ứng dụng, hãy gọi đúng công cụ tương ứng."
         } else {
             effectivePrompt = "Hãy phân tích và đọc toàn bộ nội dung chữ quan trọng trong hình ảnh này bằng tiếng Việt."
         }
@@ -76,7 +77,8 @@ final class GeminiAPI {
             parts: parts,
             historyText: summary,
             role: "user",
-            allowFunctions: allowFunctions
+            allowFunctions: allowFunctions,
+            overrideTemperature: imageData != nil ? 0.2 : nil
         )
     }
 
@@ -84,7 +86,8 @@ final class GeminiAPI {
         parts requestParts: [[String: Any]],
         historyText: String,
         role: String,
-        allowFunctions: Bool
+        allowFunctions: Bool,
+        overrideTemperature: Double? = nil
     ) throws -> AICompletionResult {
         let settings = PreferenceManager.shared.preferences
         let activeKey = settings.apiKey(for: "Gemini")
@@ -139,7 +142,7 @@ final class GeminiAPI {
             ],
             "contents": requestContents,
             "generationConfig": [
-                "temperature": settings.temperature
+                "temperature": overrideTemperature ?? settings.temperature
             ]
         ]
 

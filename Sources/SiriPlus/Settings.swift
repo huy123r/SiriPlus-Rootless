@@ -9,9 +9,9 @@ struct OpenAICompatibleConfig {
 }
 
 struct Settings {
-    // Original preference keys preserved for 100% compatibility
+    // Core & per-provider saved API keys
     var tweakEnabled: Bool = true
-    var apiKey: String = "" // Legacy fallback key
+    var apiKey: String = "" // Legacy fallback
     var geminiApiKey: String = ""
     var groqApiKey: String = ""
     var openRouterApiKey: String = ""
@@ -24,26 +24,28 @@ struct Settings {
     var selectedAI: String = "Groq"
     var gptModel: String = "gpt-4o-mini"
 
-    // Upgraded 2026 free-tier provider model keys (editable directly in Settings)
+    // Per-provider models & custom endpoint
     var geminiModel: String = "gemini-3.5-flash-lite"
     var groqModel: String = "llama-3.3-70b-versatile"
     var openRouterModel: String = "openrouter/free"
     var customBaseURL: String = ""
     var customModel: String = ""
 
-    // J.A.R.V.I.S. v3.3 persona, young smooth female Vietnamese voice & Iron Man 3 Arc Reactor HUD
+    // Vietnamese expressive neural female voice settings (v4.0 — EverAI Thùy Trang, Gemini Neural, FPT.AI, Google, iOS)
     var vietnameseMode: Bool = true
     var vietnameseVoice: Bool = true
-    var jarvisPersona: Bool = true
-    var ttsEngine: String = "YoungFemale"    // "YoungFemale" (default, smooth gapless female), "GeminiFemale", "JarvisDSP", "JarvisGemini", "Google", "iOS"
-    var geminiTTSVoice: String = "Aoede"     // Female: Aoede/Leda/Kore/Zephyr | Male: Charon/Orus/Fenrir
+    var ttsEngine: String = "GeminiNeural"     // "EverAI", "GeminiNeural", "FPTNeural", "Google", "iOS"
+    var everaiApiKey: String = ""
+    var everaiVoiceCode: String = "vi_female_thuytrang_mb"
+    var everaiModel: String = "everai-v2.0"
+    var fptApiKey: String = ""
+    var fptVoice: String = "banmai"            // "banmai", "linhsan", "myan"
+    var geminiTTSVoice: String = "Vindemiatrix" // "Vindemiatrix", "Sulafat", "Aoede", "Leda"
     var geminiTTSModel: String = "gemini-2.5-flash-preview-tts"
-    var femalePitchCents: Double = 50.0      // 0 ... +160 cents gentle youthful brightness
-    var jarvisPitchCents: Double = -260.0    // -420 ... 0 cents for male timbre
-    var speechRate: Double = 1.00            // 0.8 ... 1.5
+    var speechRate: Double = 1.00
     var showFloatingButton: Bool = true
 
-    // Device & Jarvis Brain tools
+    // Device & Personal Data tools
     var sendMailAllowed: Bool = false
     var sysInfoAllowed: Bool = true
     var calendarEntryAllowed: Bool = false
@@ -87,13 +89,18 @@ struct Settings {
 
         self.vietnameseMode = dictionary["vietnameseMode"] as? Bool ?? true
         self.vietnameseVoice = dictionary["vietnameseVoice"] as? Bool ?? true
-        self.jarvisPersona = dictionary["jarvisPersona"] as? Bool ?? true
-        self.ttsEngine = Settings.nonEmpty(dictionary["ttsEngine"] as? String, fallback: "YoungFemale")
-        self.geminiTTSVoice = Settings.nonEmpty(dictionary["geminiTTSVoice"] as? String, fallback: "Aoede")
+        let rawEngine = Settings.nonEmpty(dictionary["ttsEngine"] as? String, fallback: "GeminiNeural")
+        // Migrate deprecated pitch-shifted engine IDs cleanly to real neural voice
+        let validEngines: Set<String> = ["EverAI", "GeminiNeural", "FPTNeural", "Google", "iOS"]
+        self.ttsEngine = validEngines.contains(rawEngine) ? rawEngine : "GeminiNeural"
+        self.everaiApiKey = (dictionary["everaiApiKey"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        self.everaiVoiceCode = Settings.nonEmpty(dictionary["everaiVoiceCode"] as? String, fallback: "vi_female_thuytrang_mb")
+        self.everaiModel = Settings.nonEmpty(dictionary["everaiModel"] as? String, fallback: "everai-v2.0")
+        self.fptApiKey = (dictionary["fptApiKey"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        self.fptVoice = Settings.nonEmpty(dictionary["fptVoice"] as? String, fallback: "banmai")
+        self.geminiTTSVoice = Settings.nonEmpty(dictionary["geminiTTSVoice"] as? String, fallback: "Vindemiatrix")
         self.geminiTTSModel = Settings.nonEmpty(dictionary["geminiTTSModel"] as? String, fallback: "gemini-2.5-flash-preview-tts")
-        self.femalePitchCents = min(160.0, max(0.0, dictionary["femalePitchCents"] as? Double ?? 50.0))
-        self.jarvisPitchCents = min(0.0, max(-420.0, dictionary["jarvisPitchCents"] as? Double ?? -260.0))
-        self.speechRate = min(1.5, max(0.8, dictionary["speechRate"] as? Double ?? 1.00))
+        self.speechRate = min(1.5, max(0.75, dictionary["speechRate"] as? Double ?? 1.00))
         self.showFloatingButton = dictionary["showFloatingButton"] as? Bool ?? true
 
         self.sendMailAllowed = dictionary["sendMailAllowed"] as? Bool ?? false
@@ -117,7 +124,7 @@ struct Settings {
         return trimmed
     }
 
-    /// Returns the dedicated saved API key for the given provider, falling back to legacy `apiKey` if unset.
+    /// Returns the dedicated saved API key for the given provider; only falls back to legacy `apiKey` if no dedicated key exists yet.
     func apiKey(for provider: String? = nil) -> String {
         let target = provider ?? selectedAI
         let dedicated: String
@@ -132,7 +139,6 @@ struct Settings {
         if !dedicated.isEmpty {
             return dedicated
         }
-        // Only fall back to legacy apiKey on a fresh upgrade where no per-provider key has been saved yet
         let hasAnyDedicated = !geminiApiKey.isEmpty || !groqApiKey.isEmpty || !openRouterApiKey.isEmpty || !chatGPTApiKey.isEmpty || !customApiKey.isEmpty
         return (!hasAnyDedicated && target == selectedAI) ? apiKey : ""
     }
@@ -151,43 +157,42 @@ struct Settings {
         }
     }
 
-    func systemPrompt(includeDeviceTools: Bool = true) -> String {
+    static func vietnameseDateContext() -> String {
         let now = Date()
         let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: now) ?? now
         let fmt = DateFormatter()
         fmt.dateFormat = "dd/MM/yyyy HH:mm"
-        let todayStr = "\(Settings.vietnameseWeekday(for: now)), \(fmt.string(from: now))"
+        let todayStr = "\(vietnameseWeekday(for: now)), \(fmt.string(from: now))"
         fmt.dateFormat = "dd/MM/yyyy"
-        let tomorrowStr = "\(Settings.vietnameseWeekday(for: tomorrow)), \(fmt.string(from: tomorrow))"
+        let tomorrowStr = "\(vietnameseWeekday(for: tomorrow)), \(fmt.string(from: tomorrow))"
+        return "Thời gian hiện tại (Hôm nay): \(todayStr). Ngày mai là: \(tomorrowStr)."
+    }
 
+    func systemPrompt(includeDeviceTools: Bool = true) -> String {
+        let dateLine = Settings.vietnameseDateContext()
         let extra = customInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
-        let suffix = extra.isEmpty ? "" : "\nChỉ dẫn bổ sung của ngài: \(extra)"
-        let brainContext = brainMemoryAllowed ? JarvisBrain.shared.buildPromptContext() : ""
-        let brainBlock = brainContext.isEmpty ? "" : "\n\n\(brainContext)"
+        let suffix = extra.isEmpty ? "" : "\nHướng dẫn thêm từ người dùng: \(extra)"
+        let dataContext = brainMemoryAllowed ? PersonalDataStore.shared.buildPromptContext() : ""
+        let dataBlock = dataContext.isEmpty ? "" : "\n\n\(dataContext)"
 
         if vietnameseMode {
-            let identity = jarvisPersona
-                ? "Bạn là J.A.R.V.I.S. — trợ lý AI cá nhân thông minh, điềm tĩnh và lịch lãm theo phong cách J.A.R.V.I.S. của Tony Stark. Gọi người dùng là 'ngài' (hoặc 'thưa ngài') và xưng 'tôi'. Luôn trả lời ngắn gọn, sắc bén, tự nhiên bằng tiếng Việt để đọc thành tiếng thật mượt (tuyệt đối không dùng ký tự markdown như **, *, #, `)."
-                : "Bạn là trợ lý AI SiriPlus. Luôn trả lời ngắn gọn, tự nhiên, rõ ràng bằng tiếng Việt. Không dùng ký tự markdown như **, *, #, `."
+            let identity = "Bạn là SiriPlus — trợ lý AI tiếng Việt nhẹ nhàng, thông minh và tự nhiên. Xưng 'mình' và gọi người dùng là 'bạn'. Trả lời ngắn gọn, chính xác, mềm mại để đọc thành tiếng thật mượt mà (không dùng ký tự markdown như **, *, #, `)."
 
             let toolGuide = includeDeviceTools
                 ? """
-                
-                Hướng dẫn dùng công cụ:
-                - Hỏi thời tiết / nhiệt độ ("tại đây", "ở nơi này", hoặc tên thành phố): BẮT BUỘC gọi công cụ `get_weather`.
-                - Nhờ mở ứng dụng (YouTube, Zalo, Facebook, Cài đặt...): BẮT BUỘC gọi `open_app`.
-                - Hỏi về thời khóa biểu, tài liệu, ảnh hoặc thông tin đã lưu trong Trí não: kiểm tra mục [DỮ LIỆU TRÍ NÃO JARVIS ĐÃ LƯU] bên dưới hoặc gọi `read_brain_item` / `list_brain_items`.
-                - Khi người dùng chia sẻ thông tin cá nhân quan trọng về bản thân (tên, lớp, sở thích, thói quen, lịch trình): tự động gọi `remember_fact` để ghi nhớ lâu dài.
-                - Khi cần thông tin thời sự/kiến thức thực tế: gọi `web_search`.
+
+                Nguyên tắc quan trọng:
+                - Khi người dùng hỏi thời khóa biểu, lịch học, tài liệu hoặc ảnh đã nạp: BẮT BUỘC đối chiếu đúng nguyên văn phần [KHO DỮ LIỆU CÁ NHÂN ĐÃ NẠP] bên dưới (hoặc gọi `read_personal_document`), tuyệt đối không tự bịa môn học hay thông tin không có trong tài liệu.
+                - Khi hỏi thời tiết hoặc nhiệt độ ("hôm nay", "tại đây", hoặc tên thành phố): BẮT BUỘC gọi `get_weather`, tuyệt đối không gọi `open_maps`.
+                - Khi nhờ mở ứng dụng (YouTube, Zalo, Facebook, Cài đặt...): BẮT BUỘC gọi `open_app`.
+                - Khi người dùng chia sẻ thông tin cá nhân cần ghi nhớ: gọi `save_personal_note`.
+                - Khi cần tra cứu kiến thức thực tế: gọi `web_search`.
                 """
                 : ""
 
-            return "\(identity)\nThời gian hiện tại: \(todayStr). Ngày mai là: \(tomorrowStr).\(toolGuide)\(suffix)\(brainBlock)"
+            return "\(identity)\n\(dateLine)\(toolGuide)\(suffix)\(dataBlock)"
         } else {
-            let identity = jarvisPersona
-                ? "You are J.A.R.V.I.S., a calm, refined, intelligent personal AI assistant in the style of Tony Stark's J.A.R.V.I.S. Address the user as 'Sir'. Keep answers concise, clear, and free of markdown formatting."
-                : "You provide concise, brief, clear answers without markdown."
-            return "\(identity) Current time: \(todayStr). Tomorrow: \(tomorrowStr).\(suffix)\(brainBlock)"
+            return "You are SiriPlus, a helpful, concise personal AI assistant. Keep answers brief, natural, and free of markdown formatting. \(dateLine)\(suffix)\(dataBlock)"
         }
     }
 
@@ -220,7 +225,7 @@ struct Settings {
                 providerLabel: "OpenRouter",
                 extraHeaders: [
                     "HTTP-Referer": "https://github.com/siriplus",
-                    "X-Title": "SiriPlus Jarvis"
+                    "X-Title": "SiriPlus"
                 ],
                 requiresAPIKey: true
             )
@@ -300,26 +305,26 @@ struct Settings {
             functions.append([
                 "type": "function",
                 "function": [
-                    "name": "remember_fact",
-                    "description": "Permanently remembers an important personal fact, preference, name, habit, or note about the user into Jarvis's long-term memory",
+                    "name": "save_personal_note",
+                    "description": "Permanently saves a personal fact, preference, name, or reminder note about the user",
                     "parameters": [
                         "type": "object",
                         "properties": [
-                            "fact": ["type": "string", "description": "Concise fact to remember in Vietnamese"]
+                            "note": ["type": "string", "description": "Concise note to remember in Vietnamese"]
                         ],
-                        "required": ["fact"]
+                        "required": ["note"]
                     ]
                 ]
             ])
             functions.append([
                 "type": "function",
                 "function": [
-                    "name": "forget_fact",
-                    "description": "Removes saved facts matching a keyword from Jarvis's long-term memory",
+                    "name": "forget_personal_note",
+                    "description": "Deletes saved personal notes matching a keyword",
                     "parameters": [
                         "type": "object",
                         "properties": [
-                            "keyword": ["type": "string", "description": "Keyword to forget"]
+                            "keyword": ["type": "string", "description": "Keyword to delete"]
                         ],
                         "required": ["keyword"]
                     ]
@@ -328,8 +333,8 @@ struct Settings {
             functions.append([
                 "type": "function",
                 "function": [
-                    "name": "list_brain_items",
-                    "description": "Lists all images (such as timetables/schedules) and PDF/TXT files permanently saved in Jarvis's Brain vault",
+                    "name": "list_personal_documents",
+                    "description": "Lists all images (timetables/photos) and PDF/TXT files uploaded into the user's Personal Data Hub",
                     "parameters": [
                         "type": "object",
                         "properties": [:] as [String: Any]
@@ -339,12 +344,12 @@ struct Settings {
             functions.append([
                 "type": "function",
                 "function": [
-                    "name": "read_brain_item",
-                    "description": "Reads the full stored content of a saved image (e.g. timetable/thời khóa biểu) or document (PDF/TXT) from Jarvis's Brain vault",
+                    "name": "read_personal_document",
+                    "description": "Reads the full content of a saved image (such as a timetable / thời khóa biểu) or document (TXT/PDF) from the user's Personal Data Hub",
                     "parameters": [
                         "type": "object",
                         "properties": [
-                            "query": ["type": "string", "description": "Title or topic keyword of the saved brain item (e.g. 'thời khóa biểu', filename)"]
+                            "query": ["type": "string", "description": "Title or topic keyword (e.g. 'thời khóa biểu', filename)"]
                         ],
                         "required": ["query"]
                     ]
@@ -357,7 +362,7 @@ struct Settings {
                 "type": "function",
                 "function": [
                     "name": "read_latest_photo",
-                    "description": "Reads and analyzes the most recent photo or screenshot saved in the iPhone Photos library (OCR text, describe, translate, solve)",
+                    "description": "Reads and analyzes the most recent photo or screenshot in the iPhone Photos library",
                     "parameters": [
                         "type": "object",
                         "properties": [
@@ -387,7 +392,7 @@ struct Settings {
                 "type": "function",
                 "function": [
                     "name": "read_file",
-                    "description": "Reads the text content of a file (PDF, TXT, MD, JSON, CSV, LOG, code) on the iPhone by filename or path",
+                    "description": "Reads the text content of a file (PDF, TXT, MD, JSON, CSV) on the iPhone by filename or path",
                     "parameters": [
                         "type": "object",
                         "properties": [
@@ -404,7 +409,7 @@ struct Settings {
                 "type": "function",
                 "function": [
                     "name": "web_search",
-                    "description": "Searches Wikipedia (Vietnamese) and DuckDuckGo for factual or up-to-date information",
+                    "description": "Searches Wikipedia (Vietnamese) and DuckDuckGo for factual information",
                     "parameters": [
                         "type": "object",
                         "properties": [

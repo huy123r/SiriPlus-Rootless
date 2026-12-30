@@ -25,13 +25,14 @@ final class ChatGPTAPI {
         lock.unlock()
     }
 
-    func getCompletion(message: String, role: String = "user", allowFunctions: Bool = true) throws -> AICompletionResult {
+    func getCompletion(message: String, role: String = "user", allowFunctions: Bool = true, overrideTemperature: Double? = nil) throws -> AICompletionResult {
         return try sendMessage(
             apiUserContent: message,
             historyText: message,
             role: role,
             allowFunctions: allowFunctions,
-            overrideModel: nil
+            overrideModel: nil,
+            overrideTemperature: overrideTemperature
         )
     }
 
@@ -61,7 +62,8 @@ final class ChatGPTAPI {
             historyText: "[Ảnh] \(effectivePrompt)",
             role: "user",
             allowFunctions: false,
-            overrideModel: visionModelOverride
+            overrideModel: visionModelOverride,
+            overrideTemperature: 0.2
         )
     }
 
@@ -106,8 +108,8 @@ final class ChatGPTAPI {
         appendField(name: "model", value: model)
         appendField(name: "language", value: "vi")
         appendField(name: "temperature", value: "0")
-        // Short proper-noun vocabulary hint only — long command lists cause Whisper hallucinations on short clips
-        appendField(name: "prompt", value: "Tiếng Việt. YouTube, Zalo, Facebook, TikTok, Safari, Messenger, Instagram, Spotify, Gmail, Jarvis.")
+        // Natural Vietnamese vocabulary hint covering timetable, weather, files & popular apps
+        appendField(name: "prompt", value: "Tiếng Việt có dấu: thời khóa biểu, lịch học, ngày mai, hôm nay, nhiệt độ, thời tiết, tóm tắt tệp, phân tích ảnh, YouTube, Zalo, Facebook, TikTok, Safari.")
         appendField(name: "response_format", value: "verbose_json")
 
         body.append("--\(boundary)\r\n".data(using: .utf8)!)
@@ -147,7 +149,7 @@ final class ChatGPTAPI {
         guard let rawText = json["text"] as? String else {
             throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "Không nhận diện được lời nói.")
         }
-        let cleaned = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleaned = SiriPlusFunctions.correctVietnameseSTTQuirks(rawText)
         if isWhisperHallucination(cleaned) {
             return ""
         }
@@ -163,7 +165,7 @@ final class ChatGPTAPI {
             "hay subscribe cho kenh",
             "dang ky kenh",
             "subtitles by",
-            "tieng viet. youtube, zalo"
+            "tieng viet co dau: thoi khoa bieu"
         ]
         for junk in junkPhrases where norm.contains(junk) {
             return true
@@ -176,7 +178,8 @@ final class ChatGPTAPI {
         historyText: String,
         role: String,
         allowFunctions: Bool,
-        overrideModel: String?
+        overrideModel: String?,
+        overrideTemperature: Double? = nil
     ) throws -> AICompletionResult {
         let settings = PreferenceManager.shared.preferences
         let config = try settings.resolvedOpenAIConfig()
@@ -214,7 +217,7 @@ final class ChatGPTAPI {
         var body: [String: Any] = [
             "model": overrideModel ?? config.model,
             "messages": messages,
-            "temperature": settings.temperature
+            "temperature": overrideTemperature ?? settings.temperature
         ]
 
         let functions = settings.getFunctions()

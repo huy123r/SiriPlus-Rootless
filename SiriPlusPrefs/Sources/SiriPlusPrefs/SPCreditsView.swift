@@ -19,16 +19,16 @@ struct CreditItem: View {
 struct SPCreditsView: View {
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                CreditItem(name: "Uckermark", role: "Developer")
-                CreditItem(name: "seroina", role: "Tester & Screenshots")
-                CreditItem(name: "edwin", role: "Tester")
-                CreditItem(name: "Sora", role: "Tester")
-                CreditItem(name: "kpnw930", role: "Tester")
-                CreditItem(name: "OmYm_91", role: "Tester")
+            VStack(alignment: .leading, spacing: 16) {
+                CreditItem(name: "Uckermark", role: "Tác giả gốc")
+                CreditItem(name: "Bvn Repo", role: "Đóng gói Rootless")
+                CreditItem(name: "SiriPlus AI v4.0", role: "Tiếng Việt, Kho Dữ Liệu & Giọng Neural")
+                CreditItem(name: "seroina", role: "Kiểm thử & Giao diện")
+                CreditItem(name: "edwin", role: "Kiểm thử")
+                CreditItem(name: "Sora", role: "Kiểm thử")
             }
             .padding(.all)
         }
-        .navigationBarTitle("Credits", displayMode: .inline)
+        .navigationBarTitle("Thông tin & Tác giả", displayMode: .inline)
     }
 }

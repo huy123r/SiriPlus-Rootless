@@ -12,7 +12,7 @@ struct LLMAPIError: LocalizedError {
     }
 
     var errorDescription: String? {
-        return String(format: "An error occurred: %@ (%@, line %d)", description, file, line)
+        return description
     }
 
     var localizedDescription: String {

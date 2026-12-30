@@ -12,9 +12,9 @@ enum CalendarError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .accessDenied(let msg):
-            return "CalendarError: Access denied (\(msg))"
+            return "Không có quyền truy cập Lịch (\(msg))"
         case .failedToSaveEvent(let msg):
-            return "CalendarError: Failed to save event (\(msg))"
+            return "Không thể lưu sự kiện vào Lịch (\(msg))"
         }
     }
 }
@@ -49,15 +49,15 @@ enum SiriPlusFunctions {
             let stateText: String
             switch device.batteryState {
             case .unplugged:
-                stateText = "Unplugged"
+                stateText = "Đang dùng pin"
             case .charging:
-                stateText = "Charging"
+                stateText = "Đang sạc"
             case .full:
-                stateText = "Full"
+                stateText = "Pin đầy"
             default:
-                stateText = "Unknown"
+                stateText = "Không xác định"
             }
-            result = "Battery Level: \(batteryPercent)%\nBattery State: \(stateText)\nModel: \(device.model)\nSystem Name: \(device.systemName)\nSystem Version: \(device.systemVersion)"
+            result = "Mức pin: \(batteryPercent)%\nTrạng thái pin: \(stateText)\nThiết bị: \(device.model)\nHệ điều hành: \(device.systemName) \(device.systemVersion)"
         }
         if Thread.isMainThread {
             work()
@@ -127,16 +127,16 @@ enum SiriPlusFunctions {
             }
         } catch {
             NSLog("[SiriPlus] Unable to fetch contacts")
-            return "Unable to fetch contacts."
+            return "Không thể truy cập Danh bạ."
         }
 
         if matched.isEmpty {
-            return "No matching contacts found for \(name)."
+            return "Không tìm thấy liên hệ nào khớp với '\(name)'."
         }
 
         var output = ""
         for contact in matched {
-            output += "\(contact.name): \(contact.phone ?? "no phone") \(contact.mail ?? "no mail")\n"
+            output += "\(contact.name): \(contact.phone ?? "không có SĐT") | \(contact.mail ?? "không có email")\n"
         }
         return output
     }
@@ -375,9 +375,9 @@ enum SiriPlusFunctions {
             }
         }
 
-        // Skip first 35ms button-tap transient if recording is longer than 300ms
+        // Skip first 75ms button-tap transient if recording is longer than 400ms
         let sr = max(8000, Int(sampleRate))
-        let skipHead = (sampleCount > sr / 3) ? min(sampleCount / 6, (sr * 35) / 1000) : 0
+        let skipHead = (sampleCount > (sr * 2) / 5) ? min(sampleCount / 6, (sr * 75) / 1000) : 0
         let frameSize = max(160, sr / 50) // 20ms frame
         let totalFrames = (sampleCount - skipHead) / frameSize
         guard totalFrames > 0 else { return wavData }
@@ -397,31 +397,33 @@ enum SiriPlusFunctions {
         }
 
         // Reject pure silence / microphone noise floor so Whisper never hallucinates random sentences
-        if maxRMS < 0.0045 {
+        if maxRMS < 0.0040 {
             return nil
         }
 
-        // Trim leading/trailing silence while keeping 140ms generous speech padding (preserves initial/final consonants)
-        let threshold = max(0.004, maxRMS * 0.14)
+        // Trim leading/trailing silence while keeping 180ms generous speech padding (preserves initial/final consonants)
+        let threshold = max(0.0035, maxRMS * 0.12)
         var firstActive = 0
         while firstActive < totalFrames && frameRMS[firstActive] < threshold { firstActive += 1 }
         var lastActive = totalFrames - 1
         while lastActive > firstActive && frameRMS[lastActive] < threshold { lastActive -= 1 }
 
-        let padFrames = 7 // 140ms
+        let padFrames = 9 // 180ms
         let startFrame = max(0, firstActive - padFrames)
         let endFrame = min(totalFrames - 1, lastActive + padFrames)
         let trimStart = skipHead + startFrame * frameSize
         let trimEnd = min(sampleCount, skipHead + (endFrame + 1) * frameSize)
         guard trimEnd - trimStart >= sr / 5 else { return nil }
 
-        // Normalize speech peak cleanly to -1.5 dBFS (0.84) with capped max gain (10x / +20 dB)
-        var peak: Float = 0
-        for i in trimStart..<trimEnd {
-            let a = abs(samples[i])
-            if a > peak { peak = a }
+        // RMS-based gain normalization: target active speech RMS = 0.16 (-16 dBFS), immune to stray finger-tap spikes!
+        var activeRMSSum: Float = 0
+        var activeFrameCount = 0
+        for f in firstActive...lastActive where frameRMS[f] >= threshold {
+            activeRMSSum += frameRMS[f]
+            activeFrameCount += 1
         }
-        let gain: Float = (peak > 0.001) ? min(10.0, 0.84 / peak) : 1.0
+        let meanActiveRMS = activeFrameCount > 0 ? (activeRMSSum / Float(activeFrameCount)) : maxRMS
+        let gain: Float = (meanActiveRMS > 0.001) ? min(12.0, max(1.0, 0.16 / meanActiveRMS)) : 1.0
 
         let outCount = trimEnd - trimStart
         let pcmBytes = outCount * 2
@@ -454,11 +456,35 @@ enum SiriPlusFunctions {
         return out
     }
 
-    // MARK: - v3.3 Deterministic Vietnamese Intent Parser (Weather & Open-App Guard)
+    // MARK: - v4.0 Vietnamese STT Post-Correction & Deterministic Intent Router
+
+    static func correctVietnameseSTTQuirks(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fixes: [(String, String)] = [
+            ("(?i)thời\\s+hóa\\s+biểu", "thời khóa biểu"),
+            ("(?i)thời\\s+khoa\\s+biểu", "thời khóa biểu"),
+            ("(?i)thời\\s+khóa\\s+biếu", "thời khóa biểu"),
+            ("(?i)tờ\\s+ca\\s+bê", "thời khóa biểu"),
+            ("(?i)\\bdu\\s*túp\\b", "YouTube"),
+            ("(?i)\\biu\\s*túp\\b", "YouTube"),
+            ("(?i)\\bdiu\\s*túp\\b", "YouTube"),
+            ("(?i)\\bgia\\s*lô\\b", "Zalo"),
+            ("(?i)\\bphây\\s*búc\\b", "Facebook"),
+            ("(?i)\\btích\\s*tóc\\b", "TikTok")
+        ]
+        for (pattern, replacement) in fixes {
+            if let regex = try? NSRegularExpression(pattern: pattern, options: []) {
+                let ns = s as NSString
+                s = regex.stringByReplacingMatches(in: s, options: [], range: NSRange(location: 0, length: ns.length), withTemplate: replacement)
+            }
+        }
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
     enum DirectVietnameseIntent {
         case openApp(bundleID: String, displayName: String)
         case weather(city: String?)
+        case personalDocument(SavedDocumentItem)
     }
 
     static func detectDirectIntent(from rawPrompt: String, settings: Settings) -> DirectVietnameseIntent? {
@@ -488,7 +514,6 @@ enum SiriPlusFunctions {
                         }
                     }
                     target = target.trimmingCharacters(in: .whitespacesAndNewlines)
-                    // Avoid false positives on long non-app sentences like "mở bài văn phân tích..."
                     if !target.isEmpty && target.split(separator: " ").count <= 4 {
                         if let match = resolveAppCandidate(named: target) {
                             return .openApp(bundleID: match.bundleID, displayName: match.displayName)
@@ -499,8 +524,24 @@ enum SiriPlusFunctions {
             }
         }
 
-        // 2. Direct Weather / Temperature intent: "nhiệt độ hôm nay", "thời tiết hiện tại", "ngoài trời bao nhiêu độ"
-        // Guarantees weather queries NEVER misfire open_maps!
+        // 2. Direct Grounded Personal Data / Timetable / File Q&A (prevents hallucination on saved TKB.txt / PDF / Images!)
+        if settings.brainMemoryAllowed && !PersonalDataStore.shared.documentsSnapshot.isEmpty {
+            let docTriggers = [
+                "thoi khoa bieu", "tkb", "lich hoc", "tiet hoc", "hoc mon gi", "mon hoc",
+                "noi dung tep", "noi dung file", "tom tat tep", "tom tat file", "phan tich tep", "phan tich file",
+                "doc tep", "doc file", "tai lieu da luu", "anh da luu", "kho du lieu"
+            ]
+            let explicitDocAsk = docTriggers.contains(where: { norm.contains($0) })
+            if let matchedDoc = PersonalDataStore.shared.findDocument(matching: rawPrompt) {
+                let normStem = normalizeSearchText((matchedDoc.title as NSString).deletingPathExtension)
+                let mentionsTitle = normStem.count >= 2 && norm.contains(normStem)
+                if explicitDocAsk || mentionsTitle {
+                    return .personalDocument(matchedDoc)
+                }
+            }
+        }
+
+        // 3. Direct Weather / Temperature intent: guarantees weather NEVER misfires open_maps!
         if settings.weatherAllowed {
             let weatherTriggers = [
                 "nhiet do", "thoi tiet", "bao nhieu do", "may do",
@@ -695,7 +736,7 @@ enum SiriPlusFunctions {
         if let wikiURL = URL(string: "https://vi.wikipedia.org/w/api.php?action=query&list=search&srsearch=\(encoded)&format=json&utf8=1&srlimit=3") {
             var req = URLRequest(url: wikiURL)
             req.timeoutInterval = 8
-            req.setValue("SiriPlusJarvis/3.0", forHTTPHeaderField: "User-Agent")
+            req.setValue("SiriPlus/4.0", forHTTPHeaderField: "User-Agent")
             let (data, _, _) = URLSession.shared.synchronousDataTask(with: req)
             if let data = data,
                let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],

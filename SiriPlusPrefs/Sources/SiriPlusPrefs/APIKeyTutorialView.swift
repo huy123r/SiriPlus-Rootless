@@ -29,59 +29,54 @@ struct APIKeyTutorialView: View {
     var body: some View {
         NavigationView {
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    // 1. Google Gemini (Free Tier)
+                VStack(alignment: .leading, spacing: 18) {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("Obtaining a Free API Key for Gemini (Google AI Studio)")
+                        Text("1. Lấy Groq API Key (Miễn phí, siêu nhanh)")
                             .font(.headline)
-                        InstructionStep(number: 1, text: "Check if you are in a supported country:", urlString: "https://ai.google.dev/available_regions")
-                        InstructionStep(number: 2, text: "Go to Google AI Studio:", urlString: "https://aistudio.google.com/apikey")
-                        InstructionStep(number: 3, text: "Login with your Google account or create a new one")
-                        InstructionStep(number: 4, text: "Click 'Create API key' (no credit card required)")
-                        InstructionStep(number: 5, text: "Copy the generated API key and paste it in SiriPlus Preferences")
+                        InstructionStep(number: 1, text: "Mở trang Groq Console:", urlString: "https://console.groq.com/keys")
+                        InstructionStep(number: 2, text: "Đăng nhập Google / GitHub (miễn phí, không cần thẻ)")
+                        InstructionStep(number: 3, text: "Nhấn 'Create API Key', sao chép và dán vào mục Groq API Key")
                     }
                     .modifier(SPElementStyle())
 
-                    // 2. Groq Cloud (Free Tier)
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("Obtaining a Free API Key for Groq (Ultra-fast)")
+                        Text("2. Lấy Gemini API Key (Miễn phí AI + Giọng Nữ Neural)")
                             .font(.headline)
-                        InstructionStep(number: 1, text: "Go to Groq Console:", urlString: "https://console.groq.com/keys")
-                        InstructionStep(number: 2, text: "Sign in with Google, GitHub, or email (free tier, no card needed)")
-                        InstructionStep(number: 3, text: "Click 'Create API Key'")
-                        InstructionStep(number: 4, text: "Select Groq in SiriPlus Preferences and paste your key")
+                        InstructionStep(number: 1, text: "Mở Google AI Studio:", urlString: "https://aistudio.google.com/apikey")
+                        InstructionStep(number: 2, text: "Đăng nhập tài khoản Google của bạn")
+                        InstructionStep(number: 3, text: "Nhấn 'Create API key' và dán vào mục Gemini API Key")
                     }
                     .modifier(SPElementStyle())
 
-                    // 3. OpenRouter (Free Tier)
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("Obtaining a Free API Key for OpenRouter (openrouter/free)")
+                        Text("3. Lấy EverAI API Key (Giọng nữ Thùy Trang V2.0)")
                             .font(.headline)
-                        InstructionStep(number: 1, text: "Go to OpenRouter Keys:", urlString: "https://openrouter.ai/keys")
-                        InstructionStep(number: 2, text: "Create a free account and click 'Create Key'")
-                        InstructionStep(number: 3, text: "Select OpenRouter and keep model 'openrouter/free' (auto-routes to active free models)")
-                        InstructionStep(number: 4, text: "Paste the API key in SiriPlus Preferences")
+                        InstructionStep(number: 1, text: "Mở trang quản lý API EverAI:", urlString: "https://www.everai.vn/api")
+                        InstructionStep(number: 2, text: "Tạo / sao chép API Key từ tài khoản EverAI của bạn")
+                        InstructionStep(number: 3, text: "Chọn nguồn giọng đọc 'EverAI V2.0 — Thùy Trang' và dán key vào")
                     }
                     .modifier(SPElementStyle())
 
-                    // 4. OpenAI ChatGPT (Paid)
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("Obtaining an API Key for ChatGPT from OpenAI")
+                        Text("4. Lấy OpenRouter API Key (Miễn phí openrouter/free)")
                             .font(.headline)
-                        InstructionStep(number: 1, text: "Go to the OpenAI website:", urlString: "https://platform.openai.com")
-                        InstructionStep(number: 2, text: "Log in or create a new account")
-                        InstructionStep(number: 3, text: "Setup payment information under Settings -> Billing")
-                        InstructionStep(number: 4, text: "Navigate to the Settings -> API key page")
-                        InstructionStep(number: 5, text: "Create new secret key")
-                        InstructionStep(number: 6, text: "Copy the generated API key")
-                        InstructionStep(number: 7, text: "Paste the API key in SiriPlus Preferences in the API key field")
+                        InstructionStep(number: 1, text: "Mở trang OpenRouter Keys:", urlString: "https://openrouter.ai/keys")
+                        InstructionStep(number: 2, text: "Tạo khóa mới và dán vào mục OpenRouter API Key")
+                    }
+                    .modifier(SPElementStyle())
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("5. Lấy FPT.AI API Key (Giọng Ban Mai / Linh San)")
+                            .font(.headline)
+                        InstructionStep(number: 1, text: "Mở FPT.AI Console:", urlString: "https://console.fpt.ai/")
+                        InstructionStep(number: 2, text: "Tạo dự án TTS và sao chép API Key dán vào mục FPT.AI")
                     }
                     .modifier(SPElementStyle())
                 }
                 .padding(.all)
             }
             .navigationBarTitle("API Key Tutorial", displayMode: .inline)
-            .navigationBarItems(trailing: Button("Done") {
+            .navigationBarItems(trailing: Button("Xong") {
                 presentationMode.wrappedValue.dismiss()
             })
         }

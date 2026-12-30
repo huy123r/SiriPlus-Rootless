@@ -28,229 +28,96 @@ struct SPRootView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 18) {
                 Group {
-                    // Enable / Disable Tweak
+                    // 1. Bật / Tắt Tweak
                     SPToggleView(isOn: $preferences.tweakEnabled) {
                         HStack {
                             Image(systemName: "power")
-                            Text("Enable SiriPlus")
+                            Text("Bật SiriPlus")
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             Image(systemName: preferences.tweakEnabled ? "checkmark.circle" : "xmark.circle")
                                 .foregroundColor(preferences.tweakEnabled ? .green : .red)
                         }
                     }
 
-                    // J.A.R.V.I.S. Mark XLII Arc Reactor & Voice Settings (v3.1)
+                    // 2. Nút trợ lý nổi
                     SPToggleView(isOn: $preferences.showFloatingButton) {
                         HStack {
-                            Image(systemName: "scope")
-                            Text("Nút nổi Lò Phản Ứng J.A.R.V.I.S.")
+                            Image(systemName: "waveform.circle")
+                            Text("Hiển thị nút trợ lý nổi trên màn hình")
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             Image(systemName: preferences.showFloatingButton ? "checkmark.circle" : "xmark.circle")
                                 .foregroundColor(preferences.showFloatingButton ? .green : .red)
                         }
                     }
 
-                    Button(action: {
-                        SPNotificationManager.postNotification(name: "com.uckermark.siriplus/open_panel")
-                    }) {
+                    // 3. Mục riêng: Kho Dữ Liệu Cá Nhân (Nạp Ảnh, TXT, PDF để AI phân tích & đọc nghe)
+                    VStack(alignment: .leading, spacing: 10) {
                         HStack {
-                            Image(systemName: "mic.circle.fill")
+                            Image(systemName: "folder.badge.plus")
                                 .foregroundColor(.blue)
-                            Text("Mở Bảng HUD J.A.R.V.I.S. (Hội thoại & Trí não)")
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .modifier(SPElementStyle())
-                    }
-
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Image(systemName: "waveform")
-                            Text("J.A.R.V.I.S. & Giọng Tiếng Việt")
+                            Text("Kho Dữ Liệu Cá Nhân (Ảnh, TXT, PDF)")
                                 .fontWeight(.semibold)
                         }
 
-                        Toggle("Phong cách J.A.R.V.I.S. (xưng Tôi / Ngài)", isOn: $preferences.jarvisPersona)
-                        Toggle("Trả lời bằng Tiếng Việt", isOn: $preferences.vietnameseMode)
-                        Toggle("Bật giọng đọc Tiếng Việt", isOn: $preferences.vietnameseVoice)
+                        Text("Nạp thời khóa biểu, hình ảnh hoặc tệp TXT/PDF vào kho cá nhân để AI phân tích chính xác và đọc cho bạn nghe bất cứ lúc nào.")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
 
-                        if preferences.vietnameseVoice {
-                            Divider()
-                            HStack {
-                                Text("Giọng đọc")
-                                Spacer()
-                                Picker(preferences.ttsEngine, selection: $preferences.ttsEngine) {
-                                    Text("Nữ trẻ trung, nhẹ nhàng (Miễn phí, mọi key)").tag("YoungFemale")
-                                    Text("Nữ Studio Gemini (Dùng key Gemini)").tag("GeminiFemale")
-                                    Text("Google Tiếng Việt tự nhiên (Nguyên bản)").tag("Google")
-                                    Text("J.A.R.V.I.S. Nam trầm (Miễn phí, mọi key)").tag("JarvisDSP")
-                                    Text("J.A.R.V.I.S. Nam Studio Gemini").tag("JarvisGemini")
-                                    Text("iOS Offline (Linh)").tag("iOS")
-                                }
-                                .pickerStyle(MenuPickerStyle())
-                            }
-
-                            if preferences.ttsEngine == "GeminiFemale" {
+                        HStack(spacing: 10) {
+                            Button(action: {
+                                SPNotificationManager.postNotification(name: "com.uckermark.siriplus/open_data_hub")
+                            }) {
                                 HStack {
-                                    Text("Giọng nữ Gemini")
-                                    Spacer()
-                                    Picker(preferences.geminiTTSVoice, selection: $preferences.geminiTTSVoice) {
-                                        Text("Aoede (Trẻ trung, nhẹ nhàng)").tag("Aoede")
-                                        Text("Leda (Mềm mại, êm tai)").tag("Leda")
-                                        Text("Kore (Dịu dàng, thanh lịch)").tag("Kore")
-                                        Text("Zephyr (Trong trẻo, tươi tắn)").tag("Zephyr")
-                                    }
-                                    .pickerStyle(MenuPickerStyle())
+                                    Image(systemName: "doc.badge.plus")
+                                    Text("Nạp Ảnh / TXT / PDF")
+                                        .fontWeight(.medium)
                                 }
-                                TextField("gemini-2.5-flash-preview-tts", text: $preferences.geminiTTSModel)
-                                    .textFieldStyle(RoundedBorderTextFieldStyle())
-                                    .autocapitalization(.none)
-                                    .disableAutocorrection(true)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                                .background(Color.blue.opacity(0.15))
+                                .foregroundColor(.blue)
+                                .cornerRadius(10)
                             }
 
-                            if preferences.ttsEngine == "JarvisGemini" {
+                            Button(action: {
+                                SPNotificationManager.postNotification(name: "com.uckermark.siriplus/open_panel")
+                            }) {
                                 HStack {
-                                    Text("Giọng nam Gemini")
-                                    Spacer()
-                                    Picker(preferences.geminiTTSVoice, selection: $preferences.geminiTTSVoice) {
-                                        Text("Charon (Trầm, điềm tĩnh)").tag("Charon")
-                                        Text("Orus (Chững chạc, dứt khoát)").tag("Orus")
-                                        Text("Fenrir (Mạnh mẽ)").tag("Fenrir")
-                                    }
-                                    .pickerStyle(MenuPickerStyle())
+                                    Image(systemName: "mic.fill")
+                                    Text("Mở Trợ Lý")
+                                        .fontWeight(.medium)
                                 }
-                                TextField("gemini-2.5-flash-preview-tts", text: $preferences.geminiTTSModel)
-                                    .textFieldStyle(RoundedBorderTextFieldStyle())
-                                    .autocapitalization(.none)
-                                    .disableAutocorrection(true)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                                .background(Color.purple.opacity(0.15))
+                                .foregroundColor(.purple)
+                                .cornerRadius(10)
                             }
-
-                            if preferences.ttsEngine == "YoungFemale" {
-                                HStack {
-                                    Image(systemName: "tuningfork")
-                                    Text(String(format: "Độ trong trẻo giọng nữ: +%.0f cents", preferences.femalePitchCents))
-                                        .font(.subheadline)
-                                }
-                                Slider(value: $preferences.femalePitchCents, in: 0.0...160.0, step: 10.0)
-                            }
-
-                            if preferences.ttsEngine == "JarvisDSP" {
-                                HStack {
-                                    Image(systemName: "tuningfork")
-                                    Text(String(format: "Độ trầm giọng nam: %.0f cents", preferences.jarvisPitchCents))
-                                        .font(.subheadline)
-                                }
-                                Slider(value: $preferences.jarvisPitchCents, in: -420.0...0.0, step: 20.0)
-                            }
-
-                            HStack {
-                                Image(systemName: "gauge")
-                                Text(String(format: "Tốc độ đọc: %.2fx", preferences.speechRate))
-                                    .font(.subheadline)
-                            }
-                            Slider(value: $preferences.speechRate, in: 0.8...1.5, step: 0.05)
                         }
                     }
                     .modifier(SPElementStyle())
 
-                    // Backend & Provider Selection Card
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Image(systemName: "cpu")
-                            Text("Backend")
-                                .fontWeight(.semibold)
-                        }
+                    // 4. Giọng đọc Nữ Tiếng Việt truyền cảm (EverAI Thùy Trang / Gemini Neural / FPT.AI)
+                    voiceSettingsCard()
 
-                        Picker("Backend", selection: $preferences.selectedBackend) {
-                            Text("API Key (Free / Own)").tag("Advanced")
-                            Text("Managed").tag("Managed")
-                        }
-                        .pickerStyle(SegmentedPickerStyle())
-                        .onChange(of: preferences.selectedBackend) { newValue in
-                            if newValue == "Advanced" && !preferences.welcomeAlertShown {
-                                preferences.welcomeAlertShown = true
-                                activeAlert = .welcome
-                            }
-                        }
+                    // 5. Backend & AI Provider (Giữ tiếng Anh theo yêu cầu)
+                    backendCard()
 
-                        if preferences.selectedBackend == "Advanced" {
-                            Divider()
-
-                            HStack {
-                                Text("AI Provider")
-                                Spacer()
-                                Picker(preferences.selectedAI, selection: $preferences.selectedAI) {
-                                    Text("Gemini (Free)").tag("Gemini")
-                                    Text("Groq (Free)").tag("Groq")
-                                    Text("OpenRouter (Free)").tag("OpenRouter")
-                                    Text("ChatGPT (OpenAI)").tag("ChatGPT")
-                                    Text("Custom OpenAI API").tag("Custom")
-                                }
-                                .pickerStyle(MenuPickerStyle())
-                            }
-
-                            Divider()
-
-                            modelSelectorView()
-                        }
-                    }
-                    .modifier(SPElementStyle())
-
-                    // Per-Provider Saved API Key Card (each provider remembers its own key automatically)
+                    // 6. Per-Provider Saved API Key (Giữ tiếng Anh phần API Key)
                     if preferences.selectedBackend == "Advanced" {
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack {
-                                Image(systemName: "key")
-                                Text("\(preferences.selectedAI) API Key")
-                                    .fontWeight(.semibold)
-                                Spacer()
-                                Button(action: { activeAlert = .apiKeyInfo }) {
-                                    Image(systemName: "info.circle")
-                                        .foregroundColor(.blue)
-                                }
-                            }
-
-                            SecureField(
-                                preferences.selectedAI == "Custom" ? "Optional for local servers" : "Dán \(preferences.selectedAI) API Key (tự lưu riêng)",
-                                text: activeProviderAPIKeyBinding()
-                            )
-                            .id("apikey-\(preferences.selectedAI)")
-                            .textFieldStyle(RoundedBorderTextFieldStyle())
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 6)
-                                    .stroke(
-                                        (activeProviderAPIKeyBinding().wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && preferences.selectedAI != "Custom")
-                                            ? Color.red : Color.clear,
-                                        lineWidth: 2
-                                    )
-                            )
-
-                            let savedList = savedKeyProvidersSummary()
-                            if !savedList.isEmpty {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "checkmark.shield.fill")
-                                        .foregroundColor(.green)
-                                        .font(.caption)
-                                    Text("Đã lưu sẵn key: \(savedList)")
-                                        .font(.caption)
-                                        .foregroundColor(.secondary)
-                                }
-                            }
-                        }
-                        .modifier(SPElementStyle())
+                        apiKeyCard()
                     }
                 }
 
                 Group {
-                    // Context Length Slider (shown in Advanced mode)
+                    // 7. Độ dài ngữ cảnh
                     if preferences.selectedBackend == "Advanced" {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack {
                                 Image(systemName: "bubble.left.and.bubble.right")
-                                Text(String(format: "Context length: %d", Int(preferences.contextLength)))
+                                Text(String(format: "Độ dài ngữ cảnh: %d", Int(preferences.contextLength)))
                                     .fontWeight(.semibold)
                                 Spacer()
                                 Button(action: { activeAlert = .contextInfo }) {
@@ -264,11 +131,11 @@ struct SPRootView: View {
                         .modifier(SPElementStyle())
                     }
 
-                    // Custom Instructions Card
+                    // 8. Hướng dẫn tùy chỉnh
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
                             Image(systemName: "text.book.closed")
-                            Text("Custom Instructions")
+                            Text("Hướng dẫn tùy chỉnh cho AI")
                                 .fontWeight(.semibold)
                             Spacer()
                             Button(action: { activeAlert = .customInstructionsInfo }) {
@@ -277,16 +144,16 @@ struct SPRootView: View {
                             }
                         }
 
-                        TextField("Optional", text: $preferences.customInstructions)
+                        TextField("Tùy chọn (ví dụ: Trả lời ngắn gọn, thân thiện)", text: $preferences.customInstructions)
                             .textFieldStyle(RoundedBorderTextFieldStyle())
                     }
                     .modifier(SPElementStyle())
 
-                    // Temperature Slider Card
+                    // 9. Độ sáng tạo
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
                             Image(systemName: temperatureIcon)
-                            Text(String(format: "Temperature: %.1f", preferences.temperature))
+                            Text(String(format: "Độ sáng tạo: %.1f", preferences.temperature))
                                 .fontWeight(.semibold)
                             Spacer()
                             Button(action: { activeAlert = .temperatureInfo }) {
@@ -299,11 +166,11 @@ struct SPRootView: View {
                     }
                     .modifier(SPElementStyle())
 
-                    // Functions Navigation
+                    // 10. Công cụ & Quyền truy cập
                     NavigationLink(destination: SPFunctionView(preferences: preferences)) {
                         HStack {
                             Image(systemName: "wrench.and.screwdriver")
-                            Text("Functions")
+                            Text("Công cụ & Quyền truy cập")
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             Image(systemName: "chevron.right")
                                 .foregroundColor(.secondary)
@@ -311,24 +178,24 @@ struct SPRootView: View {
                         .modifier(SPElementStyle())
                     }
 
-                    // Reset Chat Context Button
+                    // 11. Xóa lịch sử trò chuyện
                     Button(action: {
                         SPNotificationManager.postNotification(name: "com.uckermark.siriplus/reset")
                         activeAlert = .resetConfirmation
                     }) {
                         HStack {
-                            Image(systemName: "wand.and.stars")
-                            Text("Reset chat context")
+                            Image(systemName: "arrow.counterclockwise")
+                            Text("Xóa lịch sử trò chuyện")
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         .modifier(SPElementStyle())
                     }
 
-                    // Credits Navigation
+                    // 12. Thông tin & Tác giả
                     NavigationLink(destination: SPCreditsView()) {
                         HStack {
                             Image(systemName: "person.3")
-                            Text("Credits")
+                            Text("Thông tin & Tác giả")
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             Image(systemName: "chevron.right")
                                 .foregroundColor(.secondary)
@@ -346,45 +213,256 @@ struct SPRootView: View {
             switch alert {
             case .welcome:
                 return Alert(
-                    title: Text("Using a custom API key"),
-                    message: Text("To use a mode different from Managed, you need to provide an API key for accessing the AI models directly.\nIf you're unsure how to obtain an API key, don't worry!\nSimply tap on the info icon next to the API key field for more guidance."),
-                    dismissButton: .default(Text("OK"))
+                    title: Text("Dùng API Key cá nhân"),
+                    message: Text("Ở chế độ API Key, bạn cần nhập khóa API của nhà cung cấp AI (Groq, Gemini, OpenRouter đều có gói miễn phí).\nNhấn biểu tượng chữ (i) cạnh mục API Key để xem hướng dẫn lấy khóa miễn phí."),
+                    dismissButton: .default(Text("Đã hiểu"))
                 )
             case .apiKeyInfo:
                 return Alert(
                     title: Text("API Key"),
-                    message: Text("An API key is a unique identifier that allows you to access services or data from a provider's API. \nTo use SiriPlus you need to get an API key from one of the supported APIs."),
-                    primaryButton: .default(Text("API Key Tutorial")) {
+                    message: Text("Mỗi nhà cung cấp (Groq, Gemini, OpenRouter, ChatGPT, Custom) sẽ được lưu API Key riêng biệt để bạn chuyển đổi qua lại nhanh chóng mà không cần dán lại."),
+                    primaryButton: .default(Text("Hướng dẫn lấy API Key")) {
                         showTutorialSheet = true
                     },
-                    secondaryButton: .cancel(Text("Close"))
+                    secondaryButton: .cancel(Text("Đóng"))
                 )
             case .contextInfo:
                 return Alert(
-                    title: Text("Context length"),
-                    message: Text("Adjusting this slider changes how much of the conversation history the AI considers.\n\nShorter context: Focused on recent conversation.\nLonger context: Considers more of the conversation.\n\nThe whole conversation will have about 0.75 times the amount of words as it has tokens."),
-                    dismissButton: .default(Text("OK"))
+                    title: Text("Độ dài ngữ cảnh"),
+                    message: Text("Điều chỉnh lượng lịch sử hội thoại mà AI ghi nhớ trong cuộc trò chuyện hiện tại. Giá trị lớn hơn giúp nhớ nhiều câu trước hơn."),
+                    dismissButton: .default(Text("Đã hiểu"))
                 )
             case .customInstructionsInfo:
                 return Alert(
-                    title: Text("Custom Instructions"),
-                    message: Text("Define who the AI responds as and how it should answer:\n\nRespond As: Choose the persona or character the AI should embody.\n\nAnswer Style: Specify how the AI should reply.\n\nExample: \"You are Albert Einstein, a brilliant physicist known for your groundbreaking theories. You respond in precise and scientific language.\""),
-                    dismissButton: .default(Text("OK"))
+                    title: Text("Hướng dẫn tùy chỉnh"),
+                    message: Text("Thiết lập phong cách trả lời riêng cho trợ lý AI.\nVí dụ: \"Trả lời ngắn gọn tối đa 3 câu, dùng giọng văn nhẹ nhàng gần gũi.\""),
+                    dismissButton: .default(Text("Đã hiểu"))
                 )
             case .temperatureInfo:
                 return Alert(
-                    title: Text("Temperature"),
-                    message: Text("Lower values for temperature result in more predictable responses, while higher values generate more creative results."),
-                    dismissButton: .default(Text("OK"))
+                    title: Text("Độ sáng tạo"),
+                    message: Text("Giá trị thấp (0.2 - 0.5) cho câu trả lời chính xác, bám sát dữ liệu. Giá trị cao (0.7 - 1.0) cho câu trả lời tự nhiên, sáng tạo hơn."),
+                    dismissButton: .default(Text("Đã hiểu"))
                 )
             case .resetConfirmation:
                 return Alert(
-                    title: Text("Chat Reset"),
-                    message: Text("Conversation history has been cleared."),
-                    dismissButton: .default(Text("OK"))
+                    title: Text("Đã làm mới hội thoại"),
+                    message: Text("Lịch sử trò chuyện đã được xóa sạch. Các tệp và ảnh trong Kho Dữ Liệu Cá Nhân vẫn được giữ nguyên."),
+                    dismissButton: .default(Text("Đóng"))
                 )
             }
         }
+    }
+
+    // MARK: - Modular Cards (keeps every SwiftUI ViewBuilder cleanly under 10 children)
+
+    private func voiceSettingsCard() -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Image(systemName: "waveform")
+                Text("Giọng đọc Tiếng Việt")
+                    .fontWeight(.semibold)
+            }
+
+            Toggle("Trả lời bằng Tiếng Việt", isOn: $preferences.vietnameseMode)
+            Toggle("Bật giọng đọc Tiếng Việt", isOn: $preferences.vietnameseVoice)
+
+            if preferences.vietnameseVoice {
+                Divider()
+                HStack {
+                    Text("Nguồn giọng đọc")
+                    Spacer()
+                    Picker(preferences.ttsEngine, selection: $preferences.ttsEngine) {
+                        Text("EverAI V2.0 — Thùy Trang (Giống mẫu)").tag("EverAI")
+                        Text("Gemini Neural Nữ (Miễn phí, key Gemini)").tag("GeminiNeural")
+                        Text("FPT.AI Neural (Ban Mai / Linh San)").tag("FPTNeural")
+                        Text("Google Tiếng Việt (Nguyên bản, không key)").tag("Google")
+                        Text("iOS Ngoại tuyến (Giọng Linh)").tag("iOS")
+                    }
+                    .pickerStyle(MenuPickerStyle())
+                }
+
+                voiceEngineDetailView()
+
+                HStack {
+                    Image(systemName: "gauge")
+                    Text(String(format: "Tốc độ đọc: %.2fx", preferences.speechRate))
+                        .font(.subheadline)
+                }
+                Slider(value: $preferences.speechRate, in: 0.75...1.40, step: 0.05)
+            }
+        }
+        .modifier(SPElementStyle())
+    }
+
+    @ViewBuilder
+    private func voiceEngineDetailView() -> some View {
+        if preferences.ttsEngine == "EverAI" {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Giọng nữ EverAI")
+                    Spacer()
+                    Picker(preferences.everaiVoiceCode, selection: $preferences.everaiVoiceCode) {
+                        Text("Thùy Trang (Nữ Bắc — Nhẹ nhàng)").tag("vi_female_thuytrang_mb")
+                        Text("Hà Linh (Nữ Bắc)").tag("vi_female_halinh_mb")
+                        Text("Hoài An (Nữ Bắc)").tag("vi_female_hoaian_mb")
+                        Text("Huyền Anh (Nữ Bắc)").tag("vi_female_huyenanh_mb")
+                        Text("Kiều Nhi (Nữ Nam)").tag("vi_female_kieunhi_mn")
+                        Text("Hạ Cúc (Nữ Bắc)").tag("vi_female_hacuc_mb")
+                    }
+                    .pickerStyle(MenuPickerStyle())
+                }
+
+                SecureField("Dán EverAI API Key (everai.vn/api)", text: $preferences.everaiApiKey)
+                    .textFieldStyle(RoundedBorderTextFieldStyle())
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+
+                TextField("Mã giọng (mặc định: vi_female_thuytrang_mb)", text: $preferences.everaiVoiceCode)
+                    .textFieldStyle(RoundedBorderTextFieldStyle())
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+
+                HStack {
+                    Text("Mô hình: everai-v2.0 (tự dự phòng nếu trống key)")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    Button("Lấy key EverAI") {
+                        if let url = URL(string: "https://www.everai.vn/api") {
+                            UIApplication.shared.open(url, options: [:], completionHandler: nil)
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundColor(.blue)
+                }
+            }
+        } else if preferences.ttsEngine == "GeminiNeural" {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Giọng nữ Neural")
+                    Spacer()
+                    Picker(preferences.geminiTTSVoice, selection: $preferences.geminiTTSVoice) {
+                        Text("Vindemiatrix (Nhẹ nhàng, truyền cảm)").tag("Vindemiatrix")
+                        Text("Sulafat (Ấm áp, tự nhiên)").tag("Sulafat")
+                        Text("Aoede (Trẻ trung, thoải mái)").tag("Aoede")
+                        Text("Leda (Trong trẻo, mượt mà)").tag("Leda")
+                    }
+                    .pickerStyle(MenuPickerStyle())
+                }
+                Text("Dùng Gemini API Key miễn phí đã lưu (chạy bình thường ngay cả khi chat bằng Groq). Nếu chưa có key Gemini sẽ tự phát giọng Google nguyên bản.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+        } else if preferences.ttsEngine == "FPTNeural" {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Giọng FPT.AI")
+                    Spacer()
+                    Picker(preferences.fptVoice, selection: $preferences.fptVoice) {
+                        Text("Ban Mai (Nữ Miền Bắc)").tag("banmai")
+                        Text("Linh San (Nữ Miền Nam)").tag("linhsan")
+                        Text("Mỹ An (Nữ Miền Trung)").tag("myan")
+                    }
+                    .pickerStyle(MenuPickerStyle())
+                }
+                SecureField("Dán FPT.AI API Key (console.fpt.ai)", text: $preferences.fptApiKey)
+                    .textFieldStyle(RoundedBorderTextFieldStyle())
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            }
+        }
+    }
+
+    // Keep BACKEND section in English as requested
+    private func backendCard() -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Image(systemName: "cpu")
+                Text("Backend")
+                    .fontWeight(.semibold)
+            }
+
+            Picker("Backend", selection: $preferences.selectedBackend) {
+                Text("API Key (Free / Own)").tag("Advanced")
+                Text("Managed").tag("Managed")
+            }
+            .pickerStyle(SegmentedPickerStyle())
+            .onChange(of: preferences.selectedBackend) { newValue in
+                if newValue == "Advanced" && !preferences.welcomeAlertShown {
+                    preferences.welcomeAlertShown = true
+                    activeAlert = .welcome
+                }
+            }
+
+            if preferences.selectedBackend == "Advanced" {
+                Divider()
+
+                HStack {
+                    Text("AI Provider")
+                    Spacer()
+                    Picker(preferences.selectedAI, selection: $preferences.selectedAI) {
+                        Text("Gemini (Free)").tag("Gemini")
+                        Text("Groq (Free)").tag("Groq")
+                        Text("OpenRouter (Free)").tag("OpenRouter")
+                        Text("ChatGPT (OpenAI)").tag("ChatGPT")
+                        Text("Custom OpenAI API").tag("Custom")
+                    }
+                    .pickerStyle(MenuPickerStyle())
+                }
+
+                Divider()
+
+                modelSelectorView()
+            }
+        }
+        .modifier(SPElementStyle())
+    }
+
+    // Keep API KEY section in English as requested
+    private func apiKeyCard() -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Image(systemName: "key")
+                Text("\(preferences.selectedAI) API Key")
+                    .fontWeight(.semibold)
+                Spacer()
+                Button(action: { activeAlert = .apiKeyInfo }) {
+                    Image(systemName: "info.circle")
+                        .foregroundColor(.blue)
+                }
+            }
+
+            SecureField(
+                preferences.selectedAI == "Custom" ? "Optional for local servers" : "Paste \(preferences.selectedAI) API Key",
+                text: activeProviderAPIKeyBinding()
+            )
+            .id("apikey-\(preferences.selectedAI)")
+            .textFieldStyle(RoundedBorderTextFieldStyle())
+            .autocapitalization(.none)
+            .disableAutocorrection(true)
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .stroke(
+                        (activeProviderAPIKeyBinding().wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && preferences.selectedAI != "Custom")
+                            ? Color.red : Color.clear,
+                        lineWidth: 2
+                    )
+            )
+
+            let savedList = savedKeyProvidersSummary()
+            if !savedList.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.shield.fill")
+                        .foregroundColor(.green)
+                        .font(.caption)
+                    Text("Saved API Keys: \(savedList)")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
+        }
+        .modifier(SPElementStyle())
     }
 
     private func activeProviderAPIKeyBinding() -> Binding<String> {
@@ -435,7 +513,7 @@ struct SPRootView: View {
                 binding: $preferences.gptModel,
                 placeholder: "e.g. gpt-4o-mini"
             )
-        default: // "Custom"
+        default:
             VStack(alignment: .leading, spacing: 8) {
                 Text("Base URL (OpenAI-compatible)")
                     .font(.caption)

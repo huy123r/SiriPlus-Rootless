@@ -1,9 +1,9 @@
 Package: vn.bvn.siriplus
-Name: SiriPlus J.A.R.V.I.S. (Rootless)
-Version: 3.3
+Name: SiriPlus AI Tiếng Việt (Rootless)
+Version: 4.0
 Architecture: iphoneos-arm64
-Description: Trợ lý AI J.A.R.V.I.S. Tiếng Việt phong cách Iron Man (Lò Phản Ứng Hồ Quang nháy theo giọng nói, giọng nam trầm, trí nhớ dài hạn, kho Ảnh/Thời khóa biểu/PDF, Thời tiết, Mở App)
- - J.A.R.V.I.S. Vietnamese AI Assistant (Arc Reactor HUD, Male Vietnamese TTS, Long-term Memory Vault, Vision/PDF/Weather/App Launcher)
+Description: Trợ lý AI Tiếng Việt thông minh cho iOS (Cảm âm Whisper v3, Kho Dữ Liệu Cá Nhân nạp Ảnh/TXT/PDF phân tích & đọc nghe, giọng nữ truyền cảm EverAI Thùy Trang / Gemini Neural / FPT.AI, Thời tiết, Mở App)
+ - Vietnamese AI Assistant with Whisper v3 STT, Personal Data Hub (Images/TXT/PDF), Expressive Female Neural TTS (EverAI / Gemini / FPT.AI), Weather & App Launcher
 Maintainer: Bvn Repo
 Author: Uckermark
 Section: Tweaks

@@ -41,7 +41,7 @@ final class SPPreferenceStorage: ObservableObject {
         "gpt-4o"
     ]
 
-    // Original & per-provider saved API keys (switch providers instantly without re-typing)
+    // Core & per-provider saved API keys
     @Published(key: "tweakEnabled", registry: kSiriPlusPrefsRegistry) var tweakEnabled: Bool = true
     @Published(key: "apiKey", registry: kSiriPlusPrefsRegistry) var apiKey: String = ""
     @Published(key: "geminiApiKey", registry: kSiriPlusPrefsRegistry) var geminiApiKey: String = ""
@@ -56,26 +56,28 @@ final class SPPreferenceStorage: ObservableObject {
     @Published(key: "selectedAI", registry: kSiriPlusPrefsRegistry) var selectedAI: String = "Groq"
     @Published(key: "gptModel", registry: kSiriPlusPrefsRegistry) var gptModel: String = "gpt-4o-mini"
 
-    // Upgraded per-provider free model & custom endpoint keys
+    // Per-provider models & custom endpoint
     @Published(key: "geminiModel", registry: kSiriPlusPrefsRegistry) var geminiModel: String = "gemini-3.5-flash-lite"
     @Published(key: "groqModel", registry: kSiriPlusPrefsRegistry) var groqModel: String = "llama-3.3-70b-versatile"
     @Published(key: "openRouterModel", registry: kSiriPlusPrefsRegistry) var openRouterModel: String = "openrouter/free"
     @Published(key: "customBaseURL", registry: kSiriPlusPrefsRegistry) var customBaseURL: String = ""
     @Published(key: "customModel", registry: kSiriPlusPrefsRegistry) var customModel: String = ""
 
-    // J.A.R.V.I.S. v3.3 persona, young smooth female Vietnamese voice & Iron Man 3 Arc Reactor HUD
+    // Vietnamese expressive neural female voice settings (v4.0)
     @Published(key: "vietnameseMode", registry: kSiriPlusPrefsRegistry) var vietnameseMode: Bool = true
     @Published(key: "vietnameseVoice", registry: kSiriPlusPrefsRegistry) var vietnameseVoice: Bool = true
-    @Published(key: "jarvisPersona", registry: kSiriPlusPrefsRegistry) var jarvisPersona: Bool = true
-    @Published(key: "ttsEngine", registry: kSiriPlusPrefsRegistry) var ttsEngine: String = "YoungFemale"
-    @Published(key: "geminiTTSVoice", registry: kSiriPlusPrefsRegistry) var geminiTTSVoice: String = "Aoede"
+    @Published(key: "ttsEngine", registry: kSiriPlusPrefsRegistry) var ttsEngine: String = "GeminiNeural"
+    @Published(key: "everaiApiKey", registry: kSiriPlusPrefsRegistry) var everaiApiKey: String = ""
+    @Published(key: "everaiVoiceCode", registry: kSiriPlusPrefsRegistry) var everaiVoiceCode: String = "vi_female_thuytrang_mb"
+    @Published(key: "everaiModel", registry: kSiriPlusPrefsRegistry) var everaiModel: String = "everai-v2.0"
+    @Published(key: "fptApiKey", registry: kSiriPlusPrefsRegistry) var fptApiKey: String = ""
+    @Published(key: "fptVoice", registry: kSiriPlusPrefsRegistry) var fptVoice: String = "banmai"
+    @Published(key: "geminiTTSVoice", registry: kSiriPlusPrefsRegistry) var geminiTTSVoice: String = "Vindemiatrix"
     @Published(key: "geminiTTSModel", registry: kSiriPlusPrefsRegistry) var geminiTTSModel: String = "gemini-2.5-flash-preview-tts"
-    @Published(key: "femalePitchCents", registry: kSiriPlusPrefsRegistry) var femalePitchCents: Double = 50.0
-    @Published(key: "jarvisPitchCents", registry: kSiriPlusPrefsRegistry) var jarvisPitchCents: Double = -260.0
     @Published(key: "speechRate", registry: kSiriPlusPrefsRegistry) var speechRate: Double = 1.00
     @Published(key: "showFloatingButton", registry: kSiriPlusPrefsRegistry) var showFloatingButton: Bool = true
 
-    // Device & Brain tool toggles
+    // Device & Personal Data tools
     @Published(key: "sendMailAllowed", registry: kSiriPlusPrefsRegistry) var sendMailAllowed: Bool = false
     @Published(key: "sysInfoAllowed", registry: kSiriPlusPrefsRegistry) var sysInfoAllowed: Bool = true
     @Published(key: "calendarEntryAllowed", registry: kSiriPlusPrefsRegistry) var calendarEntryAllowed: Bool = false
@@ -89,14 +91,14 @@ final class SPPreferenceStorage: ObservableObject {
     @Published(key: "webSearchAllowed", registry: kSiriPlusPrefsRegistry) var webSearchAllowed: Bool = true
     @Published(key: "brainMemoryAllowed", registry: kSiriPlusPrefsRegistry) var brainMemoryAllowed: Bool = true
 
-    // UI onboarding flags (original keys)
+    // Onboarding flags
     @Published(key: "functionAlertShown", registry: kSiriPlusPrefsRegistry) var functionAlertShown: Bool = false
     @Published(key: "welcomeAlertShown", registry: kSiriPlusPrefsRegistry) var welcomeAlertShown: Bool = false
 
     private var cancellables: Set<AnyCancellable> = []
 
     init() {
-        // Migrate legacy single `apiKey` into the active provider's dedicated slot once, then clear legacy slot
+        // Migrate legacy single `apiKey` into active provider slot once
         let legacy = self.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         if !legacy.isEmpty {
             switch self.selectedAI {
@@ -108,6 +110,16 @@ final class SPPreferenceStorage: ObservableObject {
             default: break
             }
             self.apiKey = ""
+        }
+
+        // Migrate deprecated pitch-shifted TTS engine values cleanly
+        let validEngines: Set<String> = ["EverAI", "GeminiNeural", "FPTNeural", "Google", "iOS"]
+        if !validEngines.contains(self.ttsEngine) {
+            self.ttsEngine = "GeminiNeural"
+        }
+        let validGeminiVoices: Set<String> = ["Vindemiatrix", "Sulafat", "Aoede", "Leda"]
+        if !validGeminiVoices.contains(self.geminiTTSVoice) {
+            self.geminiTTSVoice = "Vindemiatrix"
         }
 
         self.objectWillChange

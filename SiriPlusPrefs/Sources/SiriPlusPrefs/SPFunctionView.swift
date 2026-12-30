@@ -10,13 +10,13 @@ struct SPFunctionView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 18) {
                 Group {
                     if showsGeminiWarning {
                         HStack(alignment: .top, spacing: 10) {
                             Image(systemName: "exclamationmark.triangle.fill")
                                 .foregroundColor(.orange)
-                            Text("Please note that enabling functions may significantly reduce the quality of responses when using Gemini or Managed. Unfortunately, there are currently no solutions available to mitigate this issue")
+                            Text("Lưu ý: Bật quá nhiều công cụ cùng lúc có thể làm giảm độ ổn định trên một số mô hình Gemini hoặc Managed. Nên chỉ bật các mục bạn thực sự dùng.")
                                 .font(.footnote)
                                 .foregroundColor(.secondary)
                         }
@@ -25,24 +25,24 @@ struct SPFunctionView: View {
 
                     SPFunctionToggleView(iconName: "cloud.sun", title: "Thời tiết & Nhiệt độ hiện tại", bindTo: $preferences.weatherAllowed)
                     SPFunctionToggleView(iconName: "magnifyingglass", title: "Tra cứu kiến thức trực tuyến", bindTo: $preferences.webSearchAllowed)
-                    SPFunctionToggleView(iconName: "tray.full", title: "Trí nhớ & Kho Ảnh/Tệp Jarvis", bindTo: $preferences.brainMemoryAllowed)
-                    SPFunctionToggleView(iconName: "app.badge", title: "Mở ứng dụng (Open Apps)", bindTo: $preferences.openAppAllowed)
-                    SPFunctionToggleView(iconName: "photo", title: "Đọc ảnh mới nhất (Photos Vision)", bindTo: $preferences.readPhotosAllowed)
-                    SPFunctionToggleView(iconName: "doc.text", title: "Đọc & tìm tệp PDF/TXT (Files)", bindTo: $preferences.readFilesAllowed)
+                    SPFunctionToggleView(iconName: "folder.fill", title: "Kho Dữ Liệu Cá Nhân (Ảnh, TXT, PDF)", bindTo: $preferences.brainMemoryAllowed)
+                    SPFunctionToggleView(iconName: "app.badge", title: "Mở ứng dụng trên máy", bindTo: $preferences.openAppAllowed)
+                    SPFunctionToggleView(iconName: "photo", title: "Đọc ảnh mới nhất trong Thư viện", bindTo: $preferences.readPhotosAllowed)
+                    SPFunctionToggleView(iconName: "doc.text", title: "Đọc & tìm tệp PDF/TXT trên máy", bindTo: $preferences.readFilesAllowed)
                 }
 
                 Group {
-                    SPFunctionToggleView(iconName: "envelope", title: "Send email", bindTo: $preferences.sendMailAllowed)
-                    SPFunctionToggleView(iconName: "gearshape", title: "System info", bindTo: $preferences.sysInfoAllowed)
-                    SPFunctionToggleView(iconName: "calendar", title: "Add calendar entry", bindTo: $preferences.calendarEntryAllowed)
-                    SPFunctionToggleView(iconName: "person.crop.circle", title: "Access contacts", bindTo: $preferences.accessContactsAllowed)
-                    SPFunctionToggleView(iconName: "phone", title: "Phone call", bindTo: $preferences.phoneCallAllowed)
-                    SPFunctionToggleView(iconName: "map", title: "Open maps", bindTo: $preferences.openMapsAllowed)
+                    SPFunctionToggleView(iconName: "envelope", title: "Soạn thư điện tử (Email)", bindTo: $preferences.sendMailAllowed)
+                    SPFunctionToggleView(iconName: "gearshape", title: "Thông tin thiết bị (Pin, iOS)", bindTo: $preferences.sysInfoAllowed)
+                    SPFunctionToggleView(iconName: "calendar", title: "Thêm sự kiện vào Lịch", bindTo: $preferences.calendarEntryAllowed)
+                    SPFunctionToggleView(iconName: "person.crop.circle", title: "Tra cứu Danh bạ", bindTo: $preferences.accessContactsAllowed)
+                    SPFunctionToggleView(iconName: "phone", title: "Gọi điện thoại", bindTo: $preferences.phoneCallAllowed)
+                    SPFunctionToggleView(iconName: "map", title: "Chỉ đường trên Bản đồ", bindTo: $preferences.openMapsAllowed)
                 }
             }
             .padding(.all)
         }
-        .navigationBarTitle("Functions", displayMode: .inline)
+        .navigationBarTitle("Công cụ & Quyền", displayMode: .inline)
         .navigationBarItems(trailing: Button(action: {
             showInfoAlert = true
         }) {
@@ -56,9 +56,9 @@ struct SPFunctionView: View {
         }
         .alert(isPresented: $showInfoAlert) {
             Alert(
-                title: Text("Customize Functions"),
-                message: Text("This tab allows you to customize which functions the AI can access.\nToggle functions to customize your SiriPlus experience."),
-                dismissButton: .default(Text("OK"))
+                title: Text("Tùy chỉnh công cụ AI"),
+                message: Text("Chọn các chức năng bạn cho phép SiriPlus truy cập như xem thời tiết, mở ứng dụng, đọc Kho Dữ Liệu Cá Nhân hoặc tra cứu trực tuyến."),
+                dismissButton: .default(Text("Đã hiểu"))
             )
         }
     }
