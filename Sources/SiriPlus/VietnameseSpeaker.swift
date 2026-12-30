@@ -17,11 +17,13 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
 
     private var audioPlayer: AVAudioPlayer?
     private var activeTempAudioURL: URL?
+    private var activeGeminiStreamer: GeminiSSEAudioStreamer?
     private var meterTimer: Timer?
     private var generation: Int = 0
     private var playbackSemaphore: DispatchSemaphore?
     private var isPlayingOnlineAudio: Bool = false
     private var discoveredGeminiTTSModel: String?
+    private let geminiModelCacheURL: URL
 
     var isCurrentlySpeaking: Bool {
         lock.lock()
@@ -31,8 +33,16 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
     }
 
     private override init() {
+        let dirPath = ObjCBridge.getRootPath("/var/mobile/Library/Preferences/SiriPlusData")
+        self.geminiModelCacheURL = URL(fileURLWithPath: dirPath, isDirectory: true).appendingPathComponent("gemini_tts_model.txt")
         super.init()
         synthesizer.delegate = self
+        if let saved = try? String(contentsOf: geminiModelCacheURL, encoding: .utf8) {
+            let trimmed = saved.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                self.discoveredGeminiTTSModel = trimmed
+            }
+        }
     }
 
     func stop() {
@@ -41,8 +51,11 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
         isPlayingOnlineAudio = false
         let sem = playbackSemaphore
         playbackSemaphore = nil
+        let streamer = activeGeminiStreamer
+        activeGeminiStreamer = nil
         lock.unlock()
 
+        streamer?.cancel()
         sem?.signal()
 
         DispatchQueue.main.async {
@@ -153,31 +166,25 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
                 }
             }
 
-            // 3. Google Gemini Studio Neural Female (Vindemiatrix / Sulafat / Aoede / Leda)
+            // 3. Google Gemini Studio Neural Female (Real-Time SSE PCM Streaming + First-Sentence Parallel Prefetch)
             if engineMode == "GeminiNeural" {
                 let geminiKey = settings.apiKey(for: "Gemini")
                 if geminiKey.isEmpty {
                     fallbackReason = "Gemini Neural: Chưa dán Gemini API Key"
                 } else {
-                    let result = self.fetchGeminiNeuralFemaleTTS(
+                    let outcome = self.speakViaGeminiNeuralFast(
                         text: cleaned,
                         apiKey: geminiKey,
-                        model: settings.geminiTTSModel,
+                        configuredModel: settings.geminiTTSModel,
                         voiceName: settings.geminiTTSVoice,
+                        rate: rate,
                         generation: currentGen
                     )
-                    if let audioData = result.data {
-                        guard self.isCurrent(currentGen) else { return }
-                        self.reportTTSStatus("Gemini Neural (\(settings.geminiTTSVoice) • \(result.modelUsed ?? "TTS")): Hoạt động tốt")
-                        let ext = (audioData.prefix(4) == Data("RIFF".utf8)) ? "wav" : "mp3"
-                        if self.playViaAVAudioPlayer(data: audioData, fileExt: ext, rate: rate, generation: currentGen) {
-                            self.deactivateAudioSession(generation: currentGen)
-                            return
-                        }
-                        fallbackReason = "Gemini Neural: Không giải mã được âm thanh"
-                    } else {
-                        fallbackReason = result.error ?? "Gemini Neural: Lỗi gọi API"
+                    if outcome.played {
+                        self.deactivateAudioSession(generation: currentGen)
+                        return
                     }
+                    fallbackReason = outcome.error ?? "Gemini Neural: Lỗi gọi API"
                 }
             }
 
@@ -455,132 +462,304 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
         return data
     }
 
-    // MARK: - 3. Google Gemini Studio Neural Female TTS (Auto-Discovers Live 2025/2026 TTS Models!)
+    // MARK: - 3. Google Gemini Studio Neural Female TTS (Real-Time SSE Streaming + First-Sentence Prefetch + Persisted Fast Model)
 
-    private func fetchGeminiNeuralFemaleTTS(
-        text: String,
-        apiKey: String,
-        model: String,
-        voiceName: String,
-        generation expectedGen: Int
-    ) -> (data: Data?, modelUsed: String?, error: String?) {
-        let validVoices: Set<String> = ["Vindemiatrix", "Sulafat", "Aoede", "Leda", "Kore", "Zephyr"]
-        let safeVoice = validVoices.contains(voiceName) ? voiceName : "Vindemiatrix"
+    private func cacheWorkingGeminiTTSModel(_ model: String) {
+        lock.lock()
+        discoveredGeminiTTSModel = model
+        lock.unlock()
+        let dir = geminiModelCacheURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? model.write(to: geminiModelCacheURL, atomically: true, encoding: .utf8)
+    }
 
-        // Build deduplicated ordered candidate list (cached live model first, then current 2026 & 2.5 TTS models)
+    private func orderedGeminiTTSCandidates(configuredModel: String) -> [String] {
         var candidates: [String] = []
         lock.lock()
         let cached = discoveredGeminiTTSModel
         lock.unlock()
-        for m in [cached, model, "gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-tts", "gemini-2.5-flash-preview-tts", "gemini-3.1-flash-tts-preview"] {
+        for m in [
+            cached,
+            "gemini-3.8-flash-lite-tts",
+            configuredModel,
+            "gemini-3.8-flash-tts",
+            "gemini-2.5-flash-tts",
+            "gemini-2.5-flash-preview-tts",
+            "gemini-3.1-flash-tts-preview"
+        ] {
             if let m = m, !m.isEmpty, !candidates.contains(m) {
                 candidates.append(m)
             }
         }
+        return candidates
+    }
 
-        let prompt = "Đọc đoạn tiếng Việt sau bằng giọng nữ miền Bắc trẻ trung, nhẹ nhàng, ấm áp, truyền cảm, trôi chảy tự nhiên:\n\n\(text)"
+    /// Splits text for minimal Time-To-First-Audio: first chunk is a single quick sentence (<= 115 chars),
+    /// remaining text is grouped into larger 260-char chunks prefetched in parallel while chunk 0 plays!
+    private func splitForFastGeminiTTS(_ text: String) -> [String] {
+        guard text.count > 135 else { return [text] }
+        let rawSentences = splitIntoSpeechChunks(text, maxLength: 115)
+        guard let first = rawSentences.first else { return [text] }
+        if rawSentences.count == 1 { return [first] }
+
+        var result = [first]
+        var buffer = ""
+        for s in rawSentences.dropFirst() {
+            if buffer.isEmpty {
+                buffer = s
+            } else if buffer.count + 1 + s.count <= 260 {
+                buffer += " " + s
+            } else {
+                result.append(buffer)
+                buffer = s
+            }
+        }
+        if !buffer.isEmpty {
+            result.append(buffer)
+        }
+        return result
+    }
+
+    private func speakViaGeminiNeuralFast(
+        text: String,
+        apiKey: String,
+        configuredModel: String,
+        voiceName: String,
+        rate: Float,
+        generation expectedGen: Int
+    ) -> (played: Bool, error: String?) {
+        let validVoices: Set<String> = ["Vindemiatrix", "Sulafat", "Aoede", "Leda", "Kore", "Zephyr"]
+        let safeVoice = validVoices.contains(voiceName) ? voiceName : "Vindemiatrix"
+        let chunks = splitForFastGeminiTTS(text)
+        guard let firstChunk = chunks.first else { return (false, nil) }
+
+        var candidates = orderedGeminiTTSCandidates(configuredModel: configuredModel)
+        var workingModel: String? = nil
         var lastError = "Gemini Neural: Không gọi được mô hình TTS"
         var sawOnlyModelNotFound = true
 
-        func tryModel(_ candidateModel: String) -> (data: Data?, httpCode: Int, errMsg: String?) {
-            let encodedModel = candidateModel.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? candidateModel
-            let encodedKey = apiKey.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? apiKey
-            guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(encodedModel):generateContent?key=\(encodedKey)") else {
-                return (nil, 0, "URL không hợp lệ")
-            }
+        // Prefetch group for chunk #1 kicked off the millisecond chunk #0 starts playing!
+        let nextPrefetchGroup = DispatchGroup()
+        var prefetchedSecond: Data? = nil
+        var startedPrefetchForSecond = false
 
-            let body: [String: Any] = [
-                "contents": [["parts": [["text": prompt]]]],
-                "generationConfig": [
-                    "responseModalities": ["AUDIO"],
-                    "speechConfig": [
-                        "voiceConfig": [
-                            "prebuiltVoiceConfig": ["voiceName": safeVoice]
-                        ]
-                    ]
-                ]
-            ]
-
-            var request = URLRequest(url: url)
-            request.httpMethod = "POST"
-            request.timeoutInterval = 25
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try? JSONSerialization.data(withJSONObject: body, options: [])
-
-            let (data, response, error) = URLSession.shared.synchronousDataTask(with: request)
-            if let error = error {
-                return (nil, 0, "Lỗi mạng: \(error.localizedDescription)")
-            }
-            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-            guard let data = data,
-                  let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any] else {
-                return (nil, code, "HTTP \(code)")
-            }
-            if let errObj = json["error"] as? [String: Any], let msg = errObj["message"] as? String {
-                return (nil, code, msg)
-            }
-            guard code == 200,
-                  let cands = json["candidates"] as? [[String: Any]],
-                  let content = cands.first?["content"] as? [String: Any],
-                  let parts = content["parts"] as? [[String: Any]] else {
-                return (nil, code, "Không có dữ liệu âm thanh (HTTP \(code))")
-            }
-
-            for part in parts {
-                if let inlineData = part["inlineData"] as? [String: Any],
-                   let b64 = inlineData["data"] as? String,
-                   let rawAudio = Data(base64Encoded: b64),
-                   rawAudio.count > 256 {
-                    let mime = (inlineData["mimeType"] as? String ?? "").lowercased()
-                    if mime.contains("wav") || mime.contains("mp3") || mime.contains("mpeg") || rawAudio.prefix(4) == Data("RIFF".utf8) {
-                        return (rawAudio, 200, nil)
-                    }
-                    let sampleRate = parseSampleRate(from: mime) ?? 24000
-                    return (wrapPCMAsWAV(pcmData: rawAudio, sampleRate: UInt32(sampleRate), channels: 1, bitsPerSample: 16), 200, nil)
+        func triggerSecondChunkPrefetch(using model: String) {
+            guard chunks.count > 1, !startedPrefetchForSecond, isCurrent(expectedGen) else { return }
+            startedPrefetchForSecond = true
+            let secondText = chunks[1]
+            nextPrefetchGroup.enter()
+            prefetchQueue.async {
+                if self.isCurrent(expectedGen) {
+                    let res = self.fetchSingleGeminiTTSChunk(text: secondText, apiKey: apiKey, model: model, voiceName: safeVoice)
+                    prefetchedSecond = res.data
                 }
+                nextPrefetchGroup.leave()
             }
-            return (nil, code, "Phản hồi không chứa âm thanh")
         }
 
-        for candidate in candidates {
-            guard isCurrent(expectedGen) else { return (nil, nil, nil) }
-            let res = tryModel(candidate)
-            if let audio = res.data {
-                lock.lock()
-                discoveredGeminiTTSModel = candidate
+        func streamChunkZero(with candidateModel: String) -> (played: Bool, httpCode: Int, errMsg: String?) {
+            guard isCurrent(expectedGen) else { return (false, 0, nil) }
+            let streamer = GeminiSSEAudioStreamer(
+                text: firstChunk,
+                apiKey: apiKey,
+                model: candidateModel,
+                voiceName: safeVoice,
+                rate: rate,
+                onFirstAudio: { [weak self] in
+                    guard let self = self, self.isCurrent(expectedGen) else { return }
+                    self.cacheWorkingGeminiTTSModel(candidateModel)
+                    self.reportTTSStatus("Gemini Neural (\(safeVoice) • \(candidateModel)): Hoạt động tốt")
+                    self.setOnlineSpeaking(true, generation: expectedGen)
+                    triggerSecondChunkPrefetch(using: candidateModel)
+                },
+                onLevel: { [weak self] level in
+                    guard let self = self, self.isCurrent(expectedGen) else { return }
+                    DispatchQueue.main.async {
+                        self.onAudioLevelChanged?(level)
+                    }
+                }
+            )
+            lock.lock()
+            if generation != expectedGen {
                 lock.unlock()
-                return (audio, candidate, nil)
+                return (false, 0, nil)
             }
-            if let msg = res.errMsg {
+            activeGeminiStreamer = streamer
+            lock.unlock()
+
+            let res = streamer.runSynchronously()
+
+            lock.lock()
+            if activeGeminiStreamer === streamer {
+                activeGeminiStreamer = nil
+            }
+            lock.unlock()
+
+            if res.playedPCM {
+                return (true, 200, nil)
+            }
+            if let fallbackAudio = res.containerAudio, isCurrent(expectedGen) {
+                cacheWorkingGeminiTTSModel(candidateModel)
+                reportTTSStatus("Gemini Neural (\(safeVoice) • \(candidateModel)): Hoạt động tốt")
+                triggerSecondChunkPrefetch(using: candidateModel)
+                let ext = (fallbackAudio.prefix(4) == Data("RIFF".utf8)) ? "wav" : "mp3"
+                if playViaAVAudioPlayer(data: fallbackAudio, fileExt: ext, rate: rate, generation: expectedGen) {
+                    return (true, 200, nil)
+                }
+            }
+            return (false, res.httpCode, res.error)
+        }
+
+        // 1. Stream chunk #0 directly over SSE so first syllable plays ASAP (~1-2.5s!)
+        for candidate in candidates {
+            guard isCurrent(expectedGen) else { return (false, nil) }
+            let attempt = streamChunkZero(with: candidate)
+            if attempt.played {
+                workingModel = candidate
+                break
+            }
+            if let msg = attempt.errMsg {
                 lastError = "Gemini TTS (\(candidate)): \(msg)"
             }
-            // Stop immediately on invalid API key or quota exhaustion (don't hammer 5 models!)
-            if res.httpCode == 401 || res.httpCode == 403 || res.httpCode == 429 {
-                return (nil, nil, lastError)
+            if attempt.httpCode == 401 || attempt.httpCode == 403 || attempt.httpCode == 429 {
+                return (false, lastError)
             }
-            if res.httpCode != 404 && res.httpCode != 400 {
+            if attempt.httpCode != 404 && attempt.httpCode != 400 {
                 sawOnlyModelNotFound = false
             }
         }
 
-        // Auto-discover any live *tts* model available on this Gemini API key if preset names returned 404
-        if sawOnlyModelNotFound && isCurrent(expectedGen) {
-            for discovered in discoverLiveGeminiTTSModels(apiKey: apiKey) where !candidates.contains(discovered) {
-                guard isCurrent(expectedGen) else { return (nil, nil, nil) }
-                let res = tryModel(discovered)
-                if let audio = res.data {
-                    lock.lock()
-                    discoveredGeminiTTSModel = discovered
-                    lock.unlock()
-                    return (audio, discovered, nil)
+        // Auto-discover live TTS models if presets returned 404 (prioritizing any 'lite' TTS model!)
+        if workingModel == nil && sawOnlyModelNotFound && isCurrent(expectedGen) {
+            let discoveredList = discoverLiveGeminiTTSModels(apiKey: apiKey)
+            for discovered in discoveredList where !candidates.contains(discovered) {
+                guard isCurrent(expectedGen) else { return (false, nil) }
+                candidates.append(discovered)
+                let attempt = streamChunkZero(with: discovered)
+                if attempt.played {
+                    workingModel = discovered
+                    break
                 }
-                if let msg = res.errMsg {
+                if let msg = attempt.errMsg {
                     lastError = "Gemini TTS (\(discovered)): \(msg)"
+                }
+                if attempt.httpCode == 401 || attempt.httpCode == 403 || attempt.httpCode == 429 {
+                    return (false, lastError)
                 }
             }
         }
 
-        return (nil, nil, lastError)
+        guard let activeModel = workingModel else {
+            return (false, lastError)
+        }
+
+        // 2. Seamlessly play remaining prefetched chunks (with parallel lookahead for chunks 2, 3...)
+        if chunks.count > 1 && isCurrent(expectedGen) {
+            _ = nextPrefetchGroup.wait(timeout: .now() + 18.0)
+            var currentAudio: Data? = prefetchedSecond
+            for idx in 1..<chunks.count {
+                guard isCurrent(expectedGen) else { return (true, nil) }
+                let audioToPlay = currentAudio
+                currentAudio = nil
+
+                let lookaheadGroup = DispatchGroup()
+                var lookaheadData: Data? = nil
+                if idx + 1 < chunks.count {
+                    let nextText = chunks[idx + 1]
+                    lookaheadGroup.enter()
+                    prefetchQueue.async {
+                        if self.isCurrent(expectedGen) {
+                            lookaheadData = self.fetchSingleGeminiTTSChunk(text: nextText, apiKey: apiKey, model: activeModel, voiceName: safeVoice).data
+                        }
+                        lookaheadGroup.leave()
+                    }
+                }
+
+                if let wavData = audioToPlay {
+                    let ext = (wavData.prefix(4) == Data("RIFF".utf8)) ? "wav" : "mp3"
+                    _ = playViaAVAudioPlayer(data: wavData, fileExt: ext, rate: rate, generation: expectedGen)
+                } else if isCurrent(expectedGen) {
+                    // Fallback direct fetch if prefetch didn't populate
+                    if let direct = fetchSingleGeminiTTSChunk(text: chunks[idx], apiKey: apiKey, model: activeModel, voiceName: safeVoice).data {
+                        let ext = (direct.prefix(4) == Data("RIFF".utf8)) ? "wav" : "mp3"
+                        _ = playViaAVAudioPlayer(data: direct, fileExt: ext, rate: rate, generation: expectedGen)
+                    }
+                }
+
+                if idx + 1 < chunks.count && isCurrent(expectedGen) {
+                    _ = lookaheadGroup.wait(timeout: .now() + 18.0)
+                    currentAudio = lookaheadData
+                }
+            }
+        }
+
+        return (true, nil)
+    }
+
+    private func fetchSingleGeminiTTSChunk(
+        text: String,
+        apiKey: String,
+        model: String,
+        voiceName: String
+    ) -> (data: Data?, httpCode: Int, errMsg: String?) {
+        let encodedModel = model.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? model
+        let encodedKey = apiKey.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? apiKey
+        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(encodedModel):generateContent?key=\(encodedKey)") else {
+            return (nil, 0, "URL không hợp lệ")
+        }
+
+        let prompt = "Đọc tự nhiên, nhẹ nhàng bằng tiếng Việt:\n\(text)"
+        let body: [String: Any] = [
+            "contents": [["parts": [["text": prompt]]]],
+            "generationConfig": [
+                "responseModalities": ["AUDIO"],
+                "speechConfig": [
+                    "voiceConfig": [
+                        "prebuiltVoiceConfig": ["voiceName": voiceName]
+                    ]
+                ]
+            ]
+        ]
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 22
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: body, options: [])
+
+        let (data, response, error) = SiriPlusHTTP.session.synchronousDataTask(with: request)
+        if let error = error {
+            return (nil, 0, "Lỗi mạng: \(error.localizedDescription)")
+        }
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard let data = data,
+              let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any] else {
+            return (nil, code, "HTTP \(code)")
+        }
+        if let errObj = json["error"] as? [String: Any], let msg = errObj["message"] as? String {
+            return (nil, code, msg)
+        }
+        guard code == 200,
+              let cands = json["candidates"] as? [[String: Any]],
+              let content = cands.first?["content"] as? [String: Any],
+              let parts = content["parts"] as? [[String: Any]] else {
+            return (nil, code, "Không có dữ liệu âm thanh (HTTP \(code))")
+        }
+
+        for part in parts {
+            if let inlineData = part["inlineData"] as? [String: Any],
+               let b64 = inlineData["data"] as? String,
+               let rawAudio = Data(base64Encoded: b64),
+               rawAudio.count > 256 {
+                let mime = (inlineData["mimeType"] as? String ?? "").lowercased()
+                if mime.contains("wav") || mime.contains("mp3") || mime.contains("mpeg") || rawAudio.prefix(4) == Data("RIFF".utf8) {
+                    return (rawAudio, 200, nil)
+                }
+                let sampleRate = parseSampleRate(from: mime) ?? 24000
+                return (wrapPCMAsWAV(pcmData: rawAudio, sampleRate: UInt32(sampleRate), channels: 1, bitsPerSample: 16), 200, nil)
+            }
+        }
+        return (nil, code, "Phản hồi không chứa âm thanh")
     }
 
     private func discoverLiveGeminiTTSModels(apiKey: String) -> [String] {
@@ -591,7 +770,7 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
         var req = URLRequest(url: url)
         req.httpMethod = "GET"
         req.timeoutInterval = 10
-        let (data, response, error) = URLSession.shared.synchronousDataTask(with: req)
+        let (data, response, error) = SiriPlusHTTP.session.synchronousDataTask(with: req)
         guard error == nil,
               let http = response as? HTTPURLResponse,
               http.statusCode == 200,
@@ -600,16 +779,21 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
               let models = json["models"] as? [[String: Any]] else {
             return []
         }
-        var found: [String] = []
+        var liteModels: [String] = []
+        var otherModels: [String] = []
         for m in models {
             guard let fullName = m["name"] as? String else { continue }
             let shortName = fullName.replacingOccurrences(of: "models/", with: "")
             let methods = m["supportedGenerationMethods"] as? [String] ?? []
             if shortName.lowercased().contains("tts") && methods.contains("generateContent") {
-                found.append(shortName)
+                if shortName.lowercased().contains("lite") {
+                    liteModels.append(shortName)
+                } else {
+                    otherModels.append(shortName)
+                }
             }
         }
-        return found
+        return liteModels + otherModels
     }
 
     private func parseSampleRate(from mime: String) -> Int? {

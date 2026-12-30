@@ -22,7 +22,7 @@ struct SPCreditsView: View {
             VStack(alignment: .leading, spacing: 16) {
                 CreditItem(name: "Uckermark", role: "Tác giả gốc")
                 CreditItem(name: "Bvn Repo", role: "Đóng gói Rootless")
-                CreditItem(name: "SiriPlus", role: "v4.4 — Liquid Glass 3D & Tiếng Việt")
+                CreditItem(name: "SiriPlus", role: "v4.5 — Streaming TTS & Liquid Glass 3D")
                 CreditItem(name: "seroina", role: "Kiểm thử & Giao diện")
                 CreditItem(name: "edwin", role: "Kiểm thử")
                 CreditItem(name: "Sora", role: "Kiểm thử")

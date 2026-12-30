@@ -7,6 +7,7 @@ final class GeminiAPI {
     var chat: [[String: Any]] = []
     private var activeModel: String = ""
     private var resetEpoch: Int = 0
+    private var modelsWithoutThinkingConfig: Set<String> = []
 
     private init() {}
 
@@ -136,14 +137,30 @@ final class GeminiAPI {
         lock.unlock()
 
         let systemPrompt = settings.systemPrompt(includeDeviceTools: true)
+        var generationConfig: [String: Any] = [
+            "temperature": overrideTemperature ?? settings.temperature,
+            "maxOutputTokens": 600
+        ]
+
+        // Disable / minimize hidden reasoning tokens so Gemini Flash replies in ~0.8-1.5s instead of 10-15s!
+        lock.lock()
+        let skipThinkingCfg = modelsWithoutThinkingConfig.contains(modelName)
+        lock.unlock()
+        if !skipThinkingCfg {
+            let lowModel = modelName.lowercased()
+            if lowModel.contains("2.5") {
+                generationConfig["thinkingConfig"] = ["thinkingBudget": 0]
+            } else if lowModel.contains("gemini-3") || lowModel.contains("gemini-4") || lowModel.contains("helium") || lowModel.contains("hydrogen") {
+                generationConfig["thinkingConfig"] = ["thinkingLevel": "MINIMAL"]
+            }
+        }
+
         var body: [String: Any] = [
             "systemInstruction": [
                 "parts": [["text": systemPrompt]]
             ],
             "contents": requestContents,
-            "generationConfig": [
-                "temperature": overrideTemperature ?? settings.temperature
-            ]
+            "generationConfig": generationConfig
         ]
 
         let functions = settings.getFunctions()
@@ -163,25 +180,43 @@ final class GeminiAPI {
             }
         }
 
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.timeoutInterval = 60
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: body, options: [])
+        func executeGeminiRequest(_ reqBody: [String: Any]) throws -> (data: Data, httpStatus: Int, json: [String: Any]) {
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.timeoutInterval = 35
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: reqBody, options: [])
 
-        let (data, response, requestError) = URLSession.shared.synchronousDataTask(with: request)
-        if let requestError = requestError {
-            throw LLMAPIError(file: "SiriPlus/Gemini.swift", description: "Lỗi kết nối: \(requestError.localizedDescription)")
+            let (data, response, requestError) = SiriPlusHTTP.session.synchronousDataTask(with: request)
+            if let requestError = requestError {
+                throw LLMAPIError(file: "SiriPlus/Gemini.swift", description: "Lỗi kết nối: \(requestError.localizedDescription)")
+            }
+            guard let data = data else {
+                throw LLMAPIError(file: "SiriPlus/Gemini.swift", description: "Phản hồi trống từ Gemini")
+            }
+            let httpStatus = (response as? HTTPURLResponse)?.statusCode ?? 200
+            guard let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any] else {
+                throw LLMAPIError(file: "SiriPlus/Gemini.swift", description: "Phản hồi không hợp lệ (HTTP \(httpStatus))")
+            }
+            return (data, httpStatus, json)
         }
 
-        guard let data = data else {
-            throw LLMAPIError(file: "SiriPlus/Gemini.swift", description: "Phản hồi trống từ Gemini")
+        var responseTuple = try executeGeminiRequest(body)
+        // Auto-fallback if a specific Gemini model rejects thinkingConfig with HTTP 400
+        if responseTuple.httpStatus == 400,
+           generationConfig["thinkingConfig"] != nil,
+           let errObj = responseTuple.json["error"] as? [String: Any],
+           let errMsg = errObj["message"] as? String,
+           errMsg.lowercased().contains("thinking") {
+            lock.lock()
+            modelsWithoutThinkingConfig.insert(modelName)
+            lock.unlock()
+            generationConfig.removeValue(forKey: "thinkingConfig")
+            body["generationConfig"] = generationConfig
+            responseTuple = try executeGeminiRequest(body)
         }
 
-        let httpStatus = (response as? HTTPURLResponse)?.statusCode ?? 200
-        guard let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any] else {
-            throw LLMAPIError(file: "SiriPlus/Gemini.swift", description: "Phản hồi không hợp lệ (HTTP \(httpStatus))")
-        }
+        let json = responseTuple.json
 
         if let errorObj = json["error"] as? [String: Any],
            let errorMsg = errorObj["message"] as? String {

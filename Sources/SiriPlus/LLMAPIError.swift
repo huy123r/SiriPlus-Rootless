@@ -20,6 +20,20 @@ struct LLMAPIError: LocalizedError {
     }
 }
 
+/// Shared warm HTTP/2 connection pool so Gemini Chat -> Gemini TTS handoffs reuse the open TLS socket (0 ms handshake).
+enum SiriPlusHTTP {
+    static let session: URLSession = {
+        let cfg = URLSessionConfiguration.default
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        cfg.urlCache = nil
+        cfg.httpMaximumConnectionsPerHost = 6
+        cfg.timeoutIntervalForRequest = 30
+        cfg.timeoutIntervalForResource = 75
+        cfg.waitsForConnectivity = false
+        return URLSession(configuration: cfg)
+    }()
+}
+
 extension URLSession {
     func synchronousDataTask(with request: URLRequest) -> (Data?, URLResponse?, Error?) {
         var data: Data?

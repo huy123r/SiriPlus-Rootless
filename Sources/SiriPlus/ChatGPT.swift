@@ -125,7 +125,7 @@ final class ChatGPTAPI {
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         request.httpBody = body
 
-        let (data, response, error) = URLSession.shared.synchronousDataTask(with: request)
+        let (data, response, error) = SiriPlusHTTP.session.synchronousDataTask(with: request)
         if let error = error {
             throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "Lỗi gửi âm thanh: \(error.localizedDescription)")
         }
@@ -238,7 +238,7 @@ final class ChatGPTAPI {
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: body, options: [])
 
-        let (data, response, requestError) = URLSession.shared.synchronousDataTask(with: request)
+        let (data, response, requestError) = SiriPlusHTTP.session.synchronousDataTask(with: request)
         if let requestError = requestError {
             throw LLMAPIError(file: "SiriPlus/ChatGPT.swift", description: "Lỗi kết nối: \(requestError.localizedDescription)")
         }

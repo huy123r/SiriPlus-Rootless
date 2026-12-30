@@ -41,7 +41,7 @@ struct Settings {
     var fptApiKey: String = ""
     var fptVoice: String = "banmai"            // "banmai", "linhsan", "myan"
     var geminiTTSVoice: String = "Vindemiatrix" // "Vindemiatrix", "Sulafat", "Aoede", "Leda"
-    var geminiTTSModel: String = "gemini-3.8-flash-tts"
+    var geminiTTSModel: String = "gemini-3.8-flash-lite-tts"
     var customTTSUrl: String = ""
     var customTTSVoice: String = "ngoc_lan"
     var customTTSApiKey: String = ""
@@ -103,7 +103,7 @@ struct Settings {
         self.fptApiKey = (dictionary["fptApiKey"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         self.fptVoice = Settings.nonEmpty(dictionary["fptVoice"] as? String, fallback: "banmai")
         self.geminiTTSVoice = Settings.nonEmpty(dictionary["geminiTTSVoice"] as? String, fallback: "Vindemiatrix")
-        self.geminiTTSModel = Settings.nonEmpty(dictionary["geminiTTSModel"] as? String, fallback: "gemini-3.8-flash-tts")
+        self.geminiTTSModel = Settings.nonEmpty(dictionary["geminiTTSModel"] as? String, fallback: "gemini-3.8-flash-lite-tts")
         self.customTTSUrl = (dictionary["customTTSUrl"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         self.customTTSVoice = Settings.nonEmpty(dictionary["customTTSVoice"] as? String, fallback: "ngoc_lan")
         self.customTTSApiKey = (dictionary["customTTSApiKey"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)

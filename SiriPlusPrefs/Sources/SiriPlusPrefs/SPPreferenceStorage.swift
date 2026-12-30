@@ -11,11 +11,11 @@ final class SPPreferenceStorage: ObservableObject {
     static let aiProviders = ["Gemini", "Groq", "OpenRouter", "ChatGPT", "Custom"]
 
     static let geminiModels = [
+        "gemini-2.5-flash-lite",
         "gemini-3.5-flash-lite",
+        "gemini-2.5-flash",
         "gemini-3.6-flash",
-        "gemini-3.8-flash",
-        "gemini-helium",
-        "gemini-4-hydrogen"
+        "gemini-3.8-flash"
     ]
 
     static let groqModels = [
@@ -73,7 +73,7 @@ final class SPPreferenceStorage: ObservableObject {
     @Published(key: "fptApiKey", registry: kSiriPlusPrefsRegistry) var fptApiKey: String = ""
     @Published(key: "fptVoice", registry: kSiriPlusPrefsRegistry) var fptVoice: String = "banmai"
     @Published(key: "geminiTTSVoice", registry: kSiriPlusPrefsRegistry) var geminiTTSVoice: String = "Vindemiatrix"
-    @Published(key: "geminiTTSModel", registry: kSiriPlusPrefsRegistry) var geminiTTSModel: String = "gemini-3.8-flash-tts"
+    @Published(key: "geminiTTSModel", registry: kSiriPlusPrefsRegistry) var geminiTTSModel: String = "gemini-3.8-flash-lite-tts"
     @Published(key: "customTTSUrl", registry: kSiriPlusPrefsRegistry) var customTTSUrl: String = ""
     @Published(key: "customTTSVoice", registry: kSiriPlusPrefsRegistry) var customTTSVoice: String = "ngoc_lan"
     @Published(key: "customTTSApiKey", registry: kSiriPlusPrefsRegistry) var customTTSApiKey: String = ""
