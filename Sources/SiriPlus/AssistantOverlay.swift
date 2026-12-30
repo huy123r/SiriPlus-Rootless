@@ -188,6 +188,9 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
     private let orbContainer = UIView()
     private let floatingOrb = AssistantOrbView()
     private var orbLongPressGesture: UILongPressGestureRecognizer?
+    private var isOrbExpanded = false
+    private let orbIdleSize = CGSize(width: 58, height: 58)
+    private let orbActiveSize = CGSize(width: 104, height: 84)
     private let orbStatusPill = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterialDark))
     private let orbStatusDot = UIView()
     private let orbStatusLabel = UILabel()
@@ -270,23 +273,29 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
         VietnameseSpeaker.shared.onSpeakingStateChanged = { [weak self] speaking in
             guard let self = self else { return }
             if speaking {
+                OrbHapticsManager.shared.playSpeakingStart()
                 self.floatingOrb.setState(.speaking)
                 self.headerOrb.setState(.speaking)
+                if self.ownerWindow?.isPanelPresented == false {
+                    self.setOrbExpanded(true, withHaptic: false)
+                }
                 self.speakToggleButton.setImage(UIImage(systemName: "speaker.slash"), for: .normal)
                 self.speakToggleButton.tintColor = self.textPrimary
                 if !self.isRecording && !self.isBusy {
                     self.statusLabel.text = "Đang trả lời"
                     if self.ownerWindow?.isPanelPresented == false {
-                        self.showOrbStatusPill(text: "Đang trả lời • Chạm để dừng", dotColor: self.accentIce, autoHideAfter: nil)
+                        self.showOrbStatusPill(text: "Đang trả lời · Chạm để dừng", dotColor: self.accentIce, autoHideAfter: nil)
                     }
                 }
             } else {
                 if !self.isRecording && !self.isBusy {
+                    OrbHapticsManager.shared.stopThinkingPulse()
                     self.floatingOrb.setState(.idle)
                     self.headerOrb.setState(.idle)
+                    self.setOrbExpanded(false, withHaptic: self.isOrbExpanded)
                     self.waveformView.update(level: 0.0, active: false, color: self.textPrimary)
                     self.statusLabel.text = self.idleStatusText()
-                    self.hideOrbStatusPill(after: 0.8)
+                    self.hideOrbStatusPill(after: 0.7)
                     self.isOrbHandsFreeSession = false
                     let prefs = PreferenceManager.shared.preferences
                     self.setOrbVisible(prefs.tweakEnabled && prefs.showFloatingButton)
@@ -322,8 +331,9 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
     // MARK: - Floating Liquid Glass Prism Orb (Tap = Panel / Stop, Hold = Start Speaking, Tap Again = Send)
 
     private func setupFloatingOrb() {
-        let size: CGFloat = 60
-        orbContainer.frame = CGRect(x: UIScreen.main.bounds.width - size - 16, y: 180, width: size, height: size)
+        let w = orbIdleSize.width
+        let h = orbIdleSize.height
+        orbContainer.frame = CGRect(x: UIScreen.main.bounds.width - w - 14, y: 180, width: w, height: h)
         orbContainer.backgroundColor = .clear
         orbContainer.clipsToBounds = false
 
@@ -459,15 +469,99 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
         self.heardSpeechInSession = false
         self.silenceStartTime = nil
 
-        UIView.animate(withDuration: 0.20, delay: 0, options: [.curveEaseOut]) {
-            self.orbContainer.transform = CGAffineTransform(scaleX: 1.12, y: 1.12)
-        }
+        setOrbExpanded(true, withHaptic: true)
 
         let initialHint = sourceLabel.isEmpty
             ? "Đang nghe 0:00 · Chạm nút để gửi"
             : "\(sourceLabel) · Đang nghe"
         showOrbStatusPill(text: initialHint, dotColor: listenAmber, autoHideAfter: nil)
         startRecording(handsFreeOrb: true)
+    }
+
+    private func setOrbExpanded(_ expanded: Bool, withHaptic: Bool) {
+        guard isOrbExpanded != expanded else { return }
+        isOrbExpanded = expanded
+        let targetSize = expanded ? orbActiveSize : orbIdleSize
+        let boundsW = max(view.bounds.width, UIScreen.main.bounds.width)
+        let boundsH = max(view.bounds.height, UIScreen.main.bounds.height)
+
+        var center = orbContainer.center
+        let marginX = targetSize.width * 0.5 + 14
+        let onLeft = center.x < boundsW * 0.5
+        center.x = onLeft ? marginX : (boundsW - marginX)
+        center.y = min(max(center.y, 88), boundsH - 110)
+
+        if withHaptic {
+            if expanded {
+                OrbHapticsManager.shared.playOpening()
+            } else {
+                OrbHapticsManager.shared.playClosing()
+            }
+        }
+
+        if UIAccessibility.isReduceMotionEnabled {
+            orbContainer.bounds = CGRect(origin: .zero, size: targetSize)
+            orbContainer.center = center
+            orbContainer.transform = .identity
+            floatingOrb.setNeedsLayout()
+            if !orbStatusPill.isHidden { repositionOrbStatusPill() }
+            return
+        }
+
+        if expanded {
+            // Droplet bloom stretch (1.08 vertical -> spring settle 1.0, response 0.45, damping 0.72)
+            orbContainer.transform = CGAffineTransform(scaleX: 0.94, y: 1.08)
+            UIView.animate(
+                withDuration: 0.46,
+                delay: 0,
+                usingSpringWithDamping: 0.72,
+                initialSpringVelocity: 0.55,
+                options: [.allowUserInteraction, .beginFromCurrentState]
+            ) {
+                self.orbContainer.bounds = CGRect(origin: .zero, size: targetSize)
+                self.orbContainer.center = center
+                self.orbContainer.transform = .identity
+                self.floatingOrb.frame = self.orbContainer.bounds
+                if !self.orbStatusPill.isHidden {
+                    self.repositionOrbStatusPill()
+                }
+            }
+        } else {
+            // Crisp spring contraction back to compact crystal jewel (response 0.35, damping 0.86)
+            UIView.animate(
+                withDuration: 0.35,
+                delay: 0,
+                usingSpringWithDamping: 0.86,
+                initialSpringVelocity: 0.25,
+                options: [.allowUserInteraction, .beginFromCurrentState]
+            ) {
+                self.orbContainer.bounds = CGRect(origin: .zero, size: targetSize)
+                self.orbContainer.center = center
+                self.orbContainer.transform = .identity
+                self.floatingOrb.frame = self.orbContainer.bounds
+                if !self.orbStatusPill.isHidden {
+                    self.repositionOrbStatusPill()
+                }
+            }
+        }
+    }
+
+    private func triggerOrbErrorFeedback(pillMessage: String) {
+        OrbHapticsManager.shared.playError()
+        floatingOrb.setState(.error)
+        if ownerWindow?.isPanelPresented == false {
+            showOrbStatusPill(text: pillMessage, dotColor: recordRed, autoHideAfter: 2.2)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { [weak self] in
+            guard let self = self else { return }
+            if !self.isRecording && !self.isBusy && !VietnameseSpeaker.shared.isCurrentlySpeaking {
+                self.floatingOrb.setState(.idle)
+                self.setOrbExpanded(false, withHaptic: false)
+                self.isOrbHandsFreeSession = false
+                let prefs = PreferenceManager.shared.preferences
+                self.setOrbVisible(prefs.tweakEnabled && prefs.showFloatingButton)
+            }
+        }
     }
 
     @objc private func handleOrbPan(_ gesture: UIPanGestureRecognizer) {
@@ -481,17 +575,33 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
         center.y += translation.y
         orbContainer.center = center
         gesture.setTranslation(.zero, in: view)
+
+        // Elastic liquid squish following drag velocity
+        if gesture.state == .changed && !UIAccessibility.isReduceMotionEnabled {
+            let vel = gesture.velocity(in: view)
+            let stretchX = min(0.08, max(-0.08, (abs(vel.x) - abs(vel.y)) / 4200.0))
+            orbContainer.transform = CGAffineTransform(scaleX: 1.0 + stretchX, y: 1.0 - stretchX)
+        }
+
         if !orbStatusPill.isHidden {
             repositionOrbStatusPill()
         }
 
         if gesture.state == .ended || gesture.state == .cancelled {
             let bounds = view.bounds
-            let half = orbContainer.bounds.width / 2
-            let snapX: CGFloat = (center.x < bounds.midX) ? (half + 12) : (bounds.width - half - 12)
-            let clampedY = min(max(center.y, 76), bounds.height - 96)
-            UIView.animate(withDuration: 0.24, delay: 0, options: [.curveEaseOut]) {
+            let halfW = orbContainer.bounds.width * 0.5
+            let snapX: CGFloat = (center.x < bounds.midX) ? (halfW + 14) : (bounds.width - halfW - 14)
+            let clampedY = min(max(center.y, 82), bounds.height - 100)
+            OrbHapticsManager.shared.playDragSnap()
+            UIView.animate(
+                withDuration: 0.34,
+                delay: 0,
+                usingSpringWithDamping: 0.72,
+                initialSpringVelocity: 0.4,
+                options: [.allowUserInteraction]
+            ) {
                 self.orbContainer.center = CGPoint(x: snapX, y: clampedY)
+                self.orbContainer.transform = .identity
                 if !self.orbStatusPill.isHidden {
                     self.repositionOrbStatusPill()
                 }
@@ -551,6 +661,7 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
         panelContainer.addSubview(grabberView)
 
         headerOrb.translatesAutoresizingMaskIntoConstraints = false
+        headerOrb.configureAsHeaderBadge()
 
         titleLabel.text = "SiriPlus"
         titleLabel.font = .systemFont(ofSize: 17, weight: .semibold)
@@ -1322,6 +1433,8 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
+            // Required so CoreHaptics continues working cleanly while microphone is recording!
+            try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
             try session.setActive(true, options: [])
 
             let settings: [String: Any] = [
@@ -1343,16 +1456,12 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
                 }
                 statusLabel.text = "Không thể khởi động micro"
                 if handsFreeOrb {
-                    showOrbStatusPill(text: "Không mở được micro", dotColor: recordRed, autoHideAfter: 2.2)
-                    UIView.animate(withDuration: 0.18) { self.orbContainer.transform = .identity }
-                    isOrbHandsFreeSession = false
+                    triggerOrbErrorFeedback(pillMessage: "Không mở được micro")
                 }
                 return
             }
 
-            if handsFreeOrb {
-                UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
-            } else {
+            if !handsFreeOrb {
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             }
 
@@ -1410,12 +1519,7 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
                         }
                     } else if !self.heardSpeechInSession && elapsedSec >= 7.0 {
                         self.cancelRecording()
-                        self.isOrbHandsFreeSession = false
-                        self.showOrbStatusPill(text: "Chưa nghe thấy giọng nói", dotColor: self.textMuted, autoHideAfter: 2.0)
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.1) { [weak self] in
-                            let prefs = PreferenceManager.shared.preferences
-                            self?.setOrbVisible(prefs.tweakEnabled && prefs.showFloatingButton)
-                        }
+                        self.triggerOrbErrorFeedback(pillMessage: "Chưa nghe thấy giọng nói")
                         return
                     }
                 }
@@ -1433,9 +1537,7 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
             }
             statusLabel.text = "Lỗi micro: \(error.localizedDescription)"
             if handsFreeOrb {
-                showOrbStatusPill(text: "Lỗi micro", dotColor: recordRed, autoHideAfter: 2.2)
-                UIView.animate(withDuration: 0.18) { self.orbContainer.transform = .identity }
-                isOrbHandsFreeSession = false
+                triggerOrbErrorFeedback(pillMessage: "Lỗi micro")
             }
         }
     }
@@ -1487,8 +1589,7 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
                   rawAudioData.count > 4000 else {
                 self.statusLabel.text = "Đoạn ghi âm quá ngắn"
                 if wasHandsFree && self.ownerWindow?.isPanelPresented == false {
-                    self.showOrbStatusPill(text: "Đoạn nói quá ngắn, thử lại", dotColor: self.textMuted, autoHideAfter: 2.2)
-                    self.isOrbHandsFreeSession = false
+                    self.triggerOrbErrorFeedback(pillMessage: "Đoạn nói quá ngắn, thử lại")
                 }
                 return
             }
@@ -1496,8 +1597,7 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
             guard let cleanAudioData = SiriPlusFunctions.enhanceSpeechWAV(rawAudioData) else {
                 self.statusLabel.text = "Chưa nghe rõ giọng nói"
                 if wasHandsFree && self.ownerWindow?.isPanelPresented == false {
-                    self.showOrbStatusPill(text: "Chưa nghe rõ giọng nói", dotColor: self.textMuted, autoHideAfter: 2.2)
-                    self.isOrbHandsFreeSession = false
+                    self.triggerOrbErrorFeedback(pillMessage: "Chưa nghe rõ giọng nói")
                 }
                 return
             }
@@ -1530,9 +1630,9 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
     private func finishAIResponse(_ reply: String) {
         self.lastReplyText = reply
         self.appendLog(sender: "SiriPlus", text: reply, isUser: false)
-        self.setBusy(false, status: self.idleStatusText())
-
         let wantsVoice = PreferenceManager.shared.preferences.vietnameseVoice || isOrbHandsFreeSession
+        self.setBusy(false, status: self.idleStatusText(), keepExpanded: wantsVoice)
+
         if wantsVoice {
             VietnameseSpeaker.shared.speak(reply)
         } else if isOrbHandsFreeSession && ownerWindow?.isPanelPresented == false {
@@ -1561,7 +1661,7 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
         appendLog(sender: "SiriPlus", text: "Đã làm mới lịch sử trò chuyện. Dữ liệu trong Kho dữ liệu cá nhân vẫn được giữ nguyên.", isUser: false)
     }
 
-    private func setBusy(_ busy: Bool, status: String) {
+    private func setBusy(_ busy: Bool, status: String, keepExpanded: Bool = false) {
         isBusy = busy
         statusLabel.text = status
         sendButton.isEnabled = !busy
@@ -1569,9 +1669,16 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
         if busy {
             floatingOrb.setState(.thinking)
             headerOrb.setState(.thinking)
-        } else if !isRecording && !VietnameseSpeaker.shared.isCurrentlySpeaking {
-            floatingOrb.setState(.idle)
-            headerOrb.setState(.idle)
+            if ownerWindow?.isPanelPresented == false {
+                OrbHapticsManager.shared.startThinkingPulse()
+            }
+        } else {
+            OrbHapticsManager.shared.stopThinkingPulse()
+            if !keepExpanded && !isRecording && !VietnameseSpeaker.shared.isCurrentlySpeaking {
+                floatingOrb.setState(.idle)
+                headerOrb.setState(.idle)
+                setOrbExpanded(false, withHaptic: isOrbExpanded)
+            }
         }
     }
 

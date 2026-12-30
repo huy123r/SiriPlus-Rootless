@@ -1,10 +1,14 @@
 import UIKit
+import Metal
+import QuartzCore
+import CoreMotion
 
 enum AssistantOrbState: Equatable {
     case idle
     case listening
     case thinking
     case speaking
+    case error
 }
 
 private final class WeakOrbDisplayProxy: NSObject {
@@ -15,75 +19,57 @@ private final class WeakOrbDisplayProxy: NSObject {
     }
 }
 
-/// Liquid Glass Prism Optical Sphere inspired by refracted crystal glass:
-/// - Real frosted translucent glass body (`UIVisualEffectView`) blurring live wallpaper/content behind the sphere
-/// - Physical Fresnel edge specular crescent + lower glass meniscus refraction + grounded offset drop shadow
-/// - Multi-layer 60 FPS organic prismatic spectral caustic ribbon (sapphire -> ice cyan -> white core -> warm gold -> coral -> violet)
-///   with counter-phase chromatic dispersion ghost, incandescent vocal core filament, and syllable refraction ripples.
+// GPU uniform struct mirrored byte-for-byte in Metal shader (48 bytes, 16-byte aligned)
+private struct OrbUniforms {
+    var resolution: SIMD2<Float>
+    var time: Float
+    var audioLevel: Float
+    var slowLevel: Float
+    var flash: Float
+    var mode: Float           // 0 = idle, 1 = listening, 2 = thinking, 3 = speaking, 4 = error
+    var superellipseN: Float  // 2.0 = pure circle, ~2.55 = liquid glass superellipse
+    var tilt: SIMD2<Float>    // CoreMotion specular glint offset
+    var reduceMotion: Float
+    var aspectScale: Float    // width / height
+}
+
+/// GPU Metal 3D Liquid Glass Optical Orb (iOS 14.0+ compatible via runtime-compiled Metal 2.0 shader):
+/// - Soft grounded offset shadow (y +8pt, blur 24pt, opacity 0.30)
+/// - Adaptive crystal glass backdrop (`UIVisualEffectView(.systemUltraThinMaterial)`) — stays clear on both light & dark UI
+/// - Per-pixel GPU spherical normal z = sqrt(1 - r^2) with curved top obsidian dome fading into crystal transparency
+/// - 4-layer additive sinusoidal + 2D Simplex-Noise spectral plasma waves (gold, orange-red, emerald, sapphire, violet -> white core)
+/// - Per-pixel R/G/B edge chromatic dispersion + 1pt iridescent Fresnel glass rim (brighter at lower curved meniscus)
+/// - CoreMotion gyroscope-driven crystal specular highlight (stopped automatically when idle for 0% battery draw)
 final class AssistantOrbView: UIView {
-    // Grounded shadow host & optical glass lens container
     private let shadowLayer = CAShapeLayer()
     private let lensContainer = UIView()
-    private let blurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
-    private let depthGradient = CAGradientLayer()
+    private let blurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
+    private let metalLayer = CAMetalLayer()
 
-    // Multi-layer prismatic caustic light inside the optical glass
-    private let ambientCausticGlow = CAGradientLayer()
-    private let ambientGlowMask = CAShapeLayer()
+    // Fallback layer used only if Metal device/pipeline fails to initialize
+    private let fallbackGradient = CAGradientLayer()
 
-    private let dispersionGhostGradient = CAGradientLayer()
-    private let dispersionGhostMask = CAShapeLayer()
-
-    private let primaryPrismGradient = CAGradientLayer()
-    private let primaryPrismMask = CAShapeLayer()
-
-    private let coreFilamentLayer = CAShapeLayer()
-
-    // Physical Fresnel glass rim & curved specular lens reflections
-    private let upperSpecularArc = CAShapeLayer()
-    private let lowerMeniscusArc = CAShapeLayer()
-    private let fresnelRimGradient = CAGradientLayer()
-    private let fresnelRimMask = CAShapeLayer()
-
-    // Subtle outward specular pressure ripple fired on distinct spoken syllable peaks
-    private let syllableRippleLayer = CAShapeLayer()
+    private static var sharedDevice: MTLDevice?
+    private static var sharedQueue: MTLCommandQueue?
+    private static var sharedPipeline: MTLRenderPipelineState?
+    private static var didAttemptMetalInit = false
 
     private(set) var orbState: AssistantOrbState = .idle
     private var displayLink: CADisplayLink?
+    private let motionManager = CMMotionManager()
+    private var tiltX: Float = 0.0
+    private var tiltY: Float = 0.0
 
-    // 60 FPS organic audio envelope & harmonic wave state
-    private var targetLevel: CGFloat = 0.0
-    private var fastEnv: CGFloat = 0.0
-    private var slowEnv: CGFloat = 0.0
-    private var syllableFlash: CGFloat = 0.0
-    private var lastRippleTime: CFTimeInterval = 0
-    private var phase: CGFloat = 0.0
-
-    // Optical prism spectral palette (matching refracted Liquid Glass reference)
-    private let prismSpeakingColors: [CGColor] = [
-        UIColor(red: 0.14, green: 0.36, blue: 0.92, alpha: 0.0).cgColor,
-        UIColor(red: 0.18, green: 0.68, blue: 1.00, alpha: 0.95).cgColor,
-        UIColor(red: 0.94, green: 0.98, blue: 1.00, alpha: 1.00).cgColor,
-        UIColor(red: 1.00, green: 0.86, blue: 0.48, alpha: 0.98).cgColor,
-        UIColor(red: 0.98, green: 0.46, blue: 0.24, alpha: 0.92).cgColor,
-        UIColor(red: 0.62, green: 0.34, blue: 0.95, alpha: 0.0).cgColor
-    ]
-
-    private let prismListeningColors: [CGColor] = [
-        UIColor(red: 0.95, green: 0.42, blue: 0.12, alpha: 0.0).cgColor,
-        UIColor(red: 1.00, green: 0.62, blue: 0.18, alpha: 0.95).cgColor,
-        UIColor(red: 1.00, green: 0.97, blue: 0.88, alpha: 1.00).cgColor,
-        UIColor(red: 1.00, green: 0.78, blue: 0.30, alpha: 0.96).cgColor,
-        UIColor(red: 0.98, green: 0.40, blue: 0.28, alpha: 0.85).cgColor,
-        UIColor(red: 0.95, green: 0.32, blue: 0.22, alpha: 0.0).cgColor
-    ]
-
-    private let ghostChromaticColors: [CGColor] = [
-        UIColor(red: 0.05, green: 0.85, blue: 1.00, alpha: 0.0).cgColor,
-        UIColor(red: 0.12, green: 0.88, blue: 1.00, alpha: 0.55).cgColor,
-        UIColor(red: 0.98, green: 0.50, blue: 0.28, alpha: 0.50).cgColor,
-        UIColor(red: 0.78, green: 0.32, blue: 0.98, alpha: 0.0).cgColor
-    ]
+    // Organic audio envelope (40ms attack / 220ms release) & shader phase
+    private var targetLevel: Float = 0.0
+    private var fastEnv: Float = 0.0
+    private var slowEnv: Float = 0.0
+    private var syllableFlash: Float = 0.0
+    private var superellipseN: Float = 2.0
+    private var targetSuperellipseN: Float = 2.0
+    private var phase: Float = 0.0
+    private var lastPeakTime: CFTimeInterval = 0
+    private var isCompactHeaderOrb: Bool = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -97,6 +83,14 @@ final class AssistantOrbView: UIView {
 
     deinit {
         stopDisplayLink()
+        stopMotion()
+    }
+
+    func configureAsHeaderBadge() {
+        isCompactHeaderOrb = true
+        shadowLayer.shadowOpacity = 0.18
+        shadowLayer.shadowRadius = 6
+        shadowLayer.shadowOffset = CGSize(width: 0, height: 2)
     }
 
     private func commonInit() {
@@ -104,146 +98,173 @@ final class AssistantOrbView: UIView {
         clipsToBounds = false
         isUserInteractionEnabled = false
 
-        // 1. Grounded neutral offset shadow beneath the crystal lens
-        shadowLayer.fillColor = UIColor(white: 0.05, alpha: 0.38).cgColor
+        // Layer (a): Soft grounded drop shadow (offset down 8pt, blur 24pt, opacity 0.30)
+        shadowLayer.fillColor = UIColor.black.withAlphaComponent(0.32).cgColor
         shadowLayer.shadowColor = UIColor.black.cgColor
-        shadowLayer.shadowOpacity = 0.48
-        shadowLayer.shadowRadius = 10.0
-        shadowLayer.shadowOffset = CGSize(width: 0, height: 5)
+        shadowLayer.shadowOpacity = 0.30
+        shadowLayer.shadowRadius = 18.0
+        shadowLayer.shadowOffset = CGSize(width: 0, height: 8)
         layer.addSublayer(shadowLayer)
 
-        // 2. Outward specular ripple ring (outside clipped glass sphere)
-        syllableRippleLayer.fillColor = UIColor.clear.cgColor
-        syllableRippleLayer.strokeColor = UIColor.white.withAlphaComponent(0.65).cgColor
-        syllableRippleLayer.opacity = 0.0
-        layer.addSublayer(syllableRippleLayer)
-
-        // 3. Circular frosted Liquid Glass lens container
+        // Crystal glass container
         lensContainer.clipsToBounds = true
         lensContainer.backgroundColor = .clear
         lensContainer.isUserInteractionEnabled = false
         addSubview(lensContainer)
 
+        // Adaptive translucent glass frost (never muddy dark gray on light backgrounds!)
         blurView.isUserInteractionEnabled = false
+        blurView.alpha = UIAccessibility.isReduceTransparencyEnabled ? 1.0 : 0.72
         lensContainer.addSubview(blurView)
 
-        // Subtle curved optical lens depth shading (darker glass top edge like Dynamic Island reflection, luminous lower lens)
-        depthGradient.colors = [
-            UIColor(red: 0.04, green: 0.05, blue: 0.08, alpha: 0.68).cgColor,
-            UIColor(red: 0.09, green: 0.11, blue: 0.15, alpha: 0.32).cgColor,
-            UIColor(red: 0.18, green: 0.21, blue: 0.26, alpha: 0.18).cgColor,
-            UIColor(red: 0.85, green: 0.90, blue: 0.96, alpha: 0.16).cgColor
-        ]
-        depthGradient.locations = [0.0, 0.38, 0.72, 1.0]
-        depthGradient.startPoint = CGPoint(x: 0.5, y: 0.0)
-        depthGradient.endPoint = CGPoint(x: 0.5, y: 1.0)
-        lensContainer.layer.addSublayer(depthGradient)
+        Self.ensureMetalPipeline()
 
-        // 4. Soft wide ambient caustic bloom inside glass
-        ambientCausticGlow.colors = prismSpeakingColors
-        ambientCausticGlow.startPoint = CGPoint(x: 0.05, y: 0.45)
-        ambientCausticGlow.endPoint = CGPoint(x: 0.95, y: 0.55)
-        ambientCausticGlow.mask = ambientGlowMask
-        ambientGlowMask.fillColor = UIColor.white.cgColor
-        lensContainer.layer.addSublayer(ambientCausticGlow)
+        if let device = Self.sharedDevice, Self.sharedPipeline != nil {
+            metalLayer.device = device
+            metalLayer.pixelFormat = .bgra8Unorm
+            metalLayer.isOpaque = false
+            metalLayer.backgroundColor = UIColor.clear.cgColor
+            metalLayer.framebufferOnly = true
+            metalLayer.contentsScale = UIScreen.main.scale
+            lensContainer.layer.addSublayer(metalLayer)
+        } else {
+            // Safe fallback gradient if GPU compilation unavailable
+            fallbackGradient.colors = [
+                UIColor(red: 0.05, green: 0.06, blue: 0.09, alpha: 0.85).cgColor,
+                UIColor(red: 0.18, green: 0.56, blue: 0.98, alpha: 0.35).cgColor,
+                UIColor(red: 1.00, green: 0.75, blue: 0.30, alpha: 0.25).cgColor
+            ]
+            lensContainer.layer.addSublayer(fallbackGradient)
+        }
 
-        // 5. Secondary chromatic dispersion ghost wave (slightly phase-shifted optical refraction)
-        dispersionGhostGradient.colors = ghostChromaticColors
-        dispersionGhostGradient.startPoint = CGPoint(x: 0.0, y: 0.5)
-        dispersionGhostGradient.endPoint = CGPoint(x: 1.0, y: 0.5)
-        dispersionGhostGradient.mask = dispersionGhostMask
-        dispersionGhostMask.fillColor = UIColor.white.cgColor
-        lensContainer.layer.addSublayer(dispersionGhostGradient)
+        renderMetalFrame()
+    }
 
-        // 6. Primary curved prismatic light horizon band
-        primaryPrismGradient.colors = prismSpeakingColors
-        primaryPrismGradient.startPoint = CGPoint(x: 0.04, y: 0.42)
-        primaryPrismGradient.endPoint = CGPoint(x: 0.96, y: 0.58)
-        primaryPrismGradient.mask = primaryPrismMask
-        primaryPrismMask.fillColor = UIColor.white.cgColor
-        lensContainer.layer.addSublayer(primaryPrismGradient)
+    private static func ensureMetalPipeline() {
+        guard !didAttemptMetalInit else { return }
+        didAttemptMetalInit = true
+        guard let device = MTLCreateSystemDefaultDevice(),
+              let queue = device.makeCommandQueue() else {
+            NSLog("[SiriPlus] Metal device unavailable — using fallback orb")
+            return
+        }
+        do {
+            let library = try device.makeLibrary(source: Self.metalShaderSource, options: nil)
+            guard let vert = library.makeFunction(name: "orbVertex"),
+                  let frag = library.makeFunction(name: "orbFragment") else {
+                return
+            }
+            let desc = MTLRenderPipelineDescriptor()
+            desc.vertexFunction = vert
+            desc.fragmentFunction = frag
+            desc.colorAttachments[0].pixelFormat = .bgra8Unorm
+            desc.colorAttachments[0].isBlendingEnabled = false
 
-        // 7. Incandescent white caustic core filament running along the wave spine
-        coreFilamentLayer.fillColor = UIColor.white.cgColor
-        coreFilamentLayer.shadowColor = UIColor.white.cgColor
-        coreFilamentLayer.shadowOffset = .zero
-        lensContainer.layer.addSublayer(coreFilamentLayer)
-
-        // 8. Curved upper specular glass reflection & lower glass meniscus caustic
-        upperSpecularArc.fillColor = UIColor.clear.cgColor
-        upperSpecularArc.strokeColor = UIColor.white.withAlphaComponent(0.32).cgColor
-        upperSpecularArc.lineCap = .round
-        lensContainer.layer.addSublayer(upperSpecularArc)
-
-        lowerMeniscusArc.fillColor = UIColor.clear.cgColor
-        lowerMeniscusArc.strokeColor = UIColor.white.withAlphaComponent(0.45).cgColor
-        lowerMeniscusArc.lineCap = .round
-        lensContainer.layer.addSublayer(lowerMeniscusArc)
-
-        // 9. Physical Fresnel crystal edge rim (bright top-left & bottom-right glass refraction)
-        fresnelRimGradient.colors = [
-            UIColor.white.withAlphaComponent(0.62).cgColor,
-            UIColor.white.withAlphaComponent(0.14).cgColor,
-            UIColor(red: 0.72, green: 0.88, blue: 1.0, alpha: 0.44).cgColor,
-            UIColor.white.withAlphaComponent(0.55).cgColor
-        ]
-        fresnelRimGradient.startPoint = CGPoint(x: 0.15, y: 0.0)
-        fresnelRimGradient.endPoint = CGPoint(x: 0.85, y: 1.0)
-        fresnelRimGradient.mask = fresnelRimMask
-        fresnelRimMask.fillColor = UIColor.clear.cgColor
-        fresnelRimMask.strokeColor = UIColor.white.cgColor
-        lensContainer.layer.addSublayer(fresnelRimGradient)
-
-        renderOpticalFrame(fast: 0, slow: 0, flash: 0)
+            let pipeline = try device.makeRenderPipelineState(descriptor: desc)
+            sharedDevice = device
+            sharedQueue = queue
+            sharedPipeline = pipeline
+            NSLog("[SiriPlus] GPU Metal Liquid Glass shader compiled successfully")
+        } catch {
+            NSLog("[SiriPlus] Metal shader compile error: %@", error.localizedDescription)
+        }
     }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window == nil {
             stopDisplayLink()
-        } else if orbState != .idle {
-            startDisplayLink()
+            stopMotion()
+        } else {
+            updateGeometry()
+            renderMetalFrame()
+            if orbState != .idle {
+                startDisplayLink()
+                startMotionIfNeeded()
+            }
         }
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        rebuildStaticGlassGeometry()
-        renderOpticalFrame(fast: fastEnv, slow: slowEnv, flash: syllableFlash)
+        updateGeometry()
+        renderMetalFrame()
+    }
+
+    private func updateGeometry() {
+        let w = bounds.width
+        let h = bounds.height
+        guard w > 4, h > 4 else { return }
+
+        let corner = min(w, h) * (superellipseN > 2.2 ? 0.44 : 0.50)
+        let roundedPath = UIBezierPath(roundedRect: bounds, cornerRadius: corner)
+        shadowLayer.frame = bounds
+        shadowLayer.path = roundedPath.cgPath
+
+        lensContainer.frame = bounds
+        lensContainer.layer.cornerRadius = corner
+        lensContainer.layer.cornerCurve = .continuous
+
+        blurView.frame = lensContainer.bounds
+        blurView.alpha = UIAccessibility.isReduceTransparencyEnabled ? 1.0 : 0.72
+
+        let scale = UIScreen.main.scale
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        metalLayer.frame = lensContainer.bounds
+        metalLayer.drawableSize = CGSize(width: max(2, w * scale), height: max(2, h * scale))
+        fallbackGradient.frame = lensContainer.bounds
+        CATransaction.commit()
     }
 
     func setState(_ newState: AssistantOrbState) {
         guard orbState != newState else { return }
         orbState = newState
-
-        let activeColors = (newState == .listening) ? prismListeningColors : prismSpeakingColors
-        primaryPrismGradient.colors = activeColors
-        ambientCausticGlow.colors = activeColors
+        targetSuperellipseN = (newState == .idle || isCompactHeaderOrb) ? 2.0 : 2.55
 
         if newState == .idle {
             targetLevel = 0
             fastEnv = 0
             slowEnv = 0
             syllableFlash = 0
+            superellipseN = 2.0
             stopDisplayLink()
-            renderOpticalFrame(fast: 0, slow: 0, flash: 0)
+            stopMotion()
+            updateGeometry()
+            renderMetalFrame()
         } else {
             startDisplayLink()
-            renderOpticalFrame(fast: fastEnv, slow: slowEnv, flash: syllableFlash)
+            startMotionIfNeeded()
+            if newState == .error {
+                playErrorShakeAnimation()
+            }
         }
     }
 
     func updateAudioLevel(_ raw: Float) {
-        targetLevel = CGFloat(min(1.0, max(0.0, raw)))
+        targetLevel = min(1.0, max(0.0, raw))
         if orbState != .idle && displayLink == nil {
             startDisplayLink()
         }
+    }
+
+    private func playErrorShakeAnimation() {
+        guard !UIAccessibility.isReduceMotionEnabled else { return }
+        let shake = CAKeyframeAnimation(keyPath: "transform.translation.x")
+        shake.values = [0, -10, 10, -7, 7, -3.5, 3.5, 0]
+        shake.keyTimes = [0, 0.14, 0.30, 0.46, 0.62, 0.76, 0.90, 1.0]
+        shake.duration = 0.42
+        shake.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer.add(shake, forKey: "errorShake")
     }
 
     private func startDisplayLink() {
         guard displayLink == nil, window != nil else { return }
         let proxy = WeakOrbDisplayProxy(target: self)
         let link = CADisplayLink(target: proxy, selector: #selector(WeakOrbDisplayProxy.tick(_:)))
+        if #available(iOS 15.0, *) {
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 120, preferred: 60)
+        }
         link.add(to: .main, forMode: .common)
         displayLink = link
     }
@@ -253,9 +274,31 @@ final class AssistantOrbView: UIView {
         displayLink = nil
     }
 
+    private func startMotionIfNeeded() {
+        guard !isCompactHeaderOrb, !UIAccessibility.isReduceMotionEnabled else { return }
+        guard motionManager.isDeviceMotionAvailable, !motionManager.isDeviceMotionActive else { return }
+        motionManager.deviceMotionUpdateInterval = 1.0 / 30.0
+        motionManager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
+            guard let self = self, let g = motion?.gravity else { return }
+            let tx = Float(max(-1.0, min(1.0, g.x)))
+            let ty = Float(max(-1.0, min(1.0, g.y + 0.55)))
+            self.tiltX += (tx - self.tiltX) * 0.16
+            self.tiltY += (ty - self.tiltY) * 0.16
+        }
+    }
+
+    private func stopMotion() {
+        if motionManager.isDeviceMotionActive {
+            motionManager.stopDeviceMotionUpdates()
+        }
+        tiltX = 0
+        tiltY = 0
+    }
+
     fileprivate func onDisplayTick(_ link: CADisplayLink) {
-        let dt = CGFloat(min(0.05, max(0.008, link.targetTimestamp - link.timestamp)))
+        let dt = Float(min(0.05, max(0.008, link.targetTimestamp - link.timestamp)))
         phase += dt
+        superellipseN += (targetSuperellipseN - superellipseN) * min(1.0, dt * 10.0)
 
         switch orbState {
         case .idle:
@@ -263,328 +306,340 @@ final class AssistantOrbView: UIView {
             return
 
         case .thinking:
-            // Graceful optical prism sweep while waiting for AI response
-            let glide = 0.28 + 0.16 * sin(phase * 3.2)
-            fastEnv = glide
-            slowEnv = glide
-            syllableFlash = 0
-            renderOpticalFrame(fast: fastEnv, slow: slowEnv, flash: 0)
+            let wave = 0.30 + 0.14 * sinf(phase * 2.8)
+            fastEnv += (wave - fastEnv) * min(1.0, dt * 8.0)
+            slowEnv += (wave - slowEnv) * min(1.0, dt * 4.0)
+            syllableFlash = max(0.0, syllableFlash - dt * 3.0)
 
         case .listening, .speaking:
-            // Organic attack/release envelopes mirror natural Vietnamese syllable cadence
-            let attack: CGFloat = (targetLevel > fastEnv) ? 0.66 : 0.24
-            fastEnv += (targetLevel - fastEnv) * attack
-            slowEnv += (targetLevel - slowEnv) * 0.10
+            // Authentic 40ms attack / 220ms release envelope (1 - exp(-dt / tau))
+            let attackAlpha = 1.0 - expf(-dt / 0.040)
+            let releaseAlpha = 1.0 - expf(-dt / 0.220)
+            let alpha = (targetLevel > fastEnv) ? attackAlpha : releaseAlpha
+            fastEnv += (targetLevel - fastEnv) * alpha
+            slowEnv += (targetLevel - slowEnv) * (1.0 - expf(-dt / 0.340))
 
-            // Syllable onset transient detector fires crisp core shimmer + subtle glass refraction ripple
+            // Peak transient detector for crisp incandescent syllable flares + listening peak ticks
             let transient = fastEnv - slowEnv
             let now = CACurrentMediaTime()
-            if transient > 0.055 && fastEnv > 0.14 && (now - lastRippleTime) > 0.15 {
-                syllableFlash = min(1.0, 0.50 + fastEnv * 0.55)
-                lastRippleTime = now
-                fireGlassRipple(intensity: fastEnv)
+            if transient > 0.06 && fastEnv > 0.16 && (now - lastPeakTime) > 0.14 {
+                syllableFlash = min(1.0, 0.52 + fastEnv * 0.55)
+                lastPeakTime = now
+                if orbState == .listening && !isCompactHeaderOrb {
+                    OrbHapticsManager.shared.playListeningPeak(level: fastEnv)
+                }
             } else {
-                syllableFlash = max(0.0, syllableFlash - dt * 4.0)
+                syllableFlash = max(0.0, syllableFlash - dt * 3.6)
             }
 
-            renderOpticalFrame(fast: fastEnv, slow: slowEnv, flash: syllableFlash)
-        }
-    }
+            // Gentle 1.8s breathing scale 1.0 -> 1.025 while listening (if Reduce Motion is off)
+            if orbState == .listening && !isCompactHeaderOrb && !UIAccessibility.isReduceMotionEnabled {
+                let breath = CGFloat(1.0 + 0.025 * (0.5 + 0.5 * sinf(phase * Float.pi * 2.0 / 1.8)))
+                lensContainer.transform = CGAffineTransform(scaleX: breath, y: breath)
+            } else if lensContainer.transform != .identity {
+                lensContainer.transform = .identity
+            }
 
-    private func fireGlassRipple(intensity: CGFloat) {
-        let isListen = (orbState == .listening)
-        let stroke = isListen
-            ? UIColor(red: 1.0, green: 0.78, blue: 0.36, alpha: 0.72)
-            : UIColor(red: 0.88, green: 0.95, blue: 1.0, alpha: 0.70)
-
-        syllableRippleLayer.removeAllAnimations()
-        syllableRippleLayer.strokeColor = stroke.cgColor
-
-        let scale = CABasicAnimation(keyPath: "transform.scale")
-        scale.fromValue = 0.96
-        scale.toValue = 1.32 + 0.12 * intensity
-
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = Float(min(0.68, 0.28 + 0.42 * intensity))
-        fade.toValue = 0.0
-
-        let width = CABasicAnimation(keyPath: "lineWidth")
-        width.fromValue = max(1.4, min(bounds.width, bounds.height) * 0.028)
-        width.toValue = 0.35
-
-        let group = CAAnimationGroup()
-        group.animations = [scale, fade, width]
-        group.duration = 0.36
-        group.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1.0, 0.3, 1.0)
-        group.isRemovedOnCompletion = true
-        syllableRippleLayer.add(group, forKey: "glassRipple")
-    }
-
-    private func rebuildStaticGlassGeometry() {
-        let side = min(bounds.width, bounds.height)
-        guard side > 6 else { return }
-        let center = CGPoint(x: bounds.midX, y: bounds.midY)
-        let r = side * 0.5
-
-        shadowLayer.bounds = bounds
-        shadowLayer.position = center
-        shadowLayer.path = UIBezierPath(ovalIn: CGRect(x: center.x - r, y: center.y - r, width: side, height: side)).cgPath
-
-        syllableRippleLayer.bounds = bounds
-        syllableRippleLayer.position = center
-        syllableRippleLayer.path = UIBezierPath(arcCenter: center, radius: r * 0.98, startAngle: 0, endAngle: .pi * 2, clockwise: true).cgPath
-
-        lensContainer.frame = CGRect(x: center.x - r, y: center.y - r, width: side, height: side)
-        lensContainer.layer.cornerRadius = r
-        blurView.frame = lensContainer.bounds
-
-        let lb = lensContainer.bounds
-        let lc = CGPoint(x: lb.midX, y: lb.midY)
-        depthGradient.frame = lb
-        ambientCausticGlow.frame = lb
-        ambientGlowMask.frame = lb
-        dispersionGhostGradient.frame = lb
-        dispersionGhostMask.frame = lb
-        primaryPrismGradient.frame = lb
-        primaryPrismMask.frame = lb
-        coreFilamentLayer.frame = lb
-        fresnelRimGradient.frame = lb
-        fresnelRimMask.frame = lb
-
-        fresnelRimMask.path = UIBezierPath(arcCenter: lc, radius: r - 0.75, startAngle: 0, endAngle: .pi * 2, clockwise: true).cgPath
-        fresnelRimMask.lineWidth = max(1.1, side * 0.022)
-
-        // Subtle curved top-left optical specular glint
-        let topArc = UIBezierPath(arcCenter: lc, radius: r * 0.84, startAngle: -.pi * 0.82, endAngle: -.pi * 0.18, clockwise: true)
-        upperSpecularArc.frame = lb
-        upperSpecularArc.path = topArc.cgPath
-        upperSpecularArc.lineWidth = max(1.0, side * 0.018)
-
-        // Curved lower internal caustic meniscus arc (signature Liquid Glass bottom lens bounce)
-        let botArc = UIBezierPath(arcCenter: lc, radius: r * 0.88, startAngle: .pi * 0.16, endAngle: .pi * 0.84, clockwise: true)
-        lowerMeniscusArc.frame = lb
-        lowerMeniscusArc.path = botArc.cgPath
-        lowerMeniscusArc.lineWidth = max(1.2, side * 0.024)
-    }
-
-    // Builds an organic lens-curved caustic wave ribbon whose thickness, vertical arch, and multi-harmonic ripple
-    // respond continuously to live voice amplitude (authentic refracted optical light inside crystal glass).
-    private func buildCausticRibbonPath(
-        in rect: CGRect,
-        centerYFraction: CGFloat,
-        archLift: CGFloat,
-        halfThickness: CGFloat,
-        waveAmp: CGFloat,
-        phaseShift: CGFloat
-    ) -> CGPath {
-        let w = rect.width
-        let h = rect.height
-        let steps = 28
-        var topPts: [CGPoint] = []
-        var botPts: [CGPoint] = []
-        topPts.reserveCapacity(steps + 1)
-        botPts.reserveCapacity(steps + 1)
-
-        let baseY = h * centerYFraction
-        for i in 0...steps {
-            let t = CGFloat(i) / CGFloat(steps) // 0 ... 1
-            let x = w * (0.04 + 0.92 * t)
-            // Taper smoothly to pinpoint optical tips at glass edges (sin^1.35 envelope)
-            let edgeEnv = pow(max(0.0, sin(t * .pi)), 1.35)
-            // Convex lens horizon curve (arches gently upward in center like reference photo!)
-            let lensCurve = -archLift * sin(t * .pi)
-            // Smooth 3-harmonic liquid wave driven by speech amplitude
-            let h1 = sin(t * .pi * 2.4 + phase * 6.8 + phaseShift)
-            let h2 = 0.52 * sin(t * .pi * 4.6 - phase * 10.2 + phaseShift * 1.6)
-            let h3 = 0.25 * cos(t * .pi * 6.8 + phase * 14.0)
-            let dy = (h1 + h2 + h3) * waveAmp * edgeEnv
-
-            let localThick = max(0.6, halfThickness * edgeEnv * (0.82 + 0.28 * abs(h1)))
-            let yMid = baseY + lensCurve + dy
-            topPts.append(CGPoint(x: x, y: yMid - localThick))
-            botPts.append(CGPoint(x: x, y: yMid + localThick))
+        case .error:
+            fastEnv = max(0.0, fastEnv - dt * 2.5)
+            syllableFlash = max(0.0, syllableFlash - dt * 2.5)
         }
 
-        let path = UIBezierPath()
-        guard let first = topPts.first else { return path.cgPath }
-        path.move(to: first)
-        for p in topPts.dropFirst() {
-            path.addLine(to: p)
-        }
-        for p in botPts.reversed() {
-            path.addLine(to: p)
-        }
-        path.close()
-        return path.cgPath
+        renderMetalFrame()
     }
 
-    private func renderOpticalFrame(fast: CGFloat, slow: CGFloat, flash: CGFloat) {
-        let lb = lensContainer.bounds
-        let side = min(lb.width, lb.height)
-        guard side > 6 else { return }
+    private func renderMetalFrame() {
+        guard let pipeline = Self.sharedPipeline,
+              let queue = Self.sharedQueue,
+              bounds.width > 4, bounds.height > 4,
+              metalLayer.drawableSize.width >= 2,
+              metalLayer.drawableSize.height >= 2,
+              let drawable = metalLayer.nextDrawable() else {
+            return
+        }
 
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-
-        let energy = min(1.0, max(fast, flash))
-
+        let modeVal: Float
         switch orbState {
-        case .idle:
-            // Calm, refined Liquid Glass crystal horizon (zero idle pulsing or visual noise)
-            let ribbon = buildCausticRibbonPath(
-                in: lb,
-                centerYFraction: 0.44,
-                archLift: side * 0.085,
-                halfThickness: side * 0.068,
-                waveAmp: 0.0,
-                phaseShift: 0.0
-            )
-            let glow = buildCausticRibbonPath(
-                in: lb,
-                centerYFraction: 0.45,
-                archLift: side * 0.085,
-                halfThickness: side * 0.145,
-                waveAmp: 0.0,
-                phaseShift: 0.0
-            )
-            let core = buildCausticRibbonPath(
-                in: lb,
-                centerYFraction: 0.44,
-                archLift: side * 0.085,
-                halfThickness: side * 0.024,
-                waveAmp: 0.0,
-                phaseShift: 0.0
-            )
-
-            primaryPrismMask.path = ribbon
-            ambientGlowMask.path = glow
-            dispersionGhostMask.path = ribbon
-            coreFilamentLayer.path = core
-
-            primaryPrismGradient.opacity = 0.92
-            ambientCausticGlow.opacity = 0.34
-            dispersionGhostGradient.opacity = 0.0
-            coreFilamentLayer.opacity = 0.88
-            coreFilamentLayer.shadowRadius = 4.0
-            coreFilamentLayer.shadowOpacity = 0.65
-            fresnelRimGradient.opacity = 0.85
-            lowerMeniscusArc.opacity = 0.48
-            primaryPrismGradient.startPoint = CGPoint(x: 0.05, y: 0.42)
-            primaryPrismGradient.endPoint = CGPoint(x: 0.95, y: 0.58)
-
-        case .thinking:
-            // Smooth spectral light panning across the glass meridian
-            let drift = 0.14 * sin(phase * 2.4)
-            let ribbon = buildCausticRibbonPath(
-                in: lb,
-                centerYFraction: 0.45,
-                archLift: side * 0.095,
-                halfThickness: side * (0.075 + 0.03 * fast),
-                waveAmp: side * 0.035,
-                phaseShift: 0.0
-            )
-            let ghost = buildCausticRibbonPath(
-                in: lb,
-                centerYFraction: 0.47,
-                archLift: side * 0.075,
-                halfThickness: side * 0.058,
-                waveAmp: side * 0.042,
-                phaseShift: 1.3
-            )
-            let glow = buildCausticRibbonPath(
-                in: lb,
-                centerYFraction: 0.45,
-                archLift: side * 0.095,
-                halfThickness: side * 0.18,
-                waveAmp: side * 0.02,
-                phaseShift: 0.0
-            )
-            let core = buildCausticRibbonPath(
-                in: lb,
-                centerYFraction: 0.45,
-                archLift: side * 0.095,
-                halfThickness: side * 0.026,
-                waveAmp: side * 0.032,
-                phaseShift: 0.0
-            )
-
-            primaryPrismMask.path = ribbon
-            dispersionGhostMask.path = ghost
-            ambientGlowMask.path = glow
-            coreFilamentLayer.path = core
-
-            primaryPrismGradient.startPoint = CGPoint(x: 0.05 + drift, y: 0.36)
-            primaryPrismGradient.endPoint = CGPoint(x: 0.95 + drift, y: 0.64)
-            primaryPrismGradient.opacity = 0.96
-            ambientCausticGlow.opacity = Float(0.42 + 0.24 * fast)
-            dispersionGhostGradient.opacity = 0.55
-            coreFilamentLayer.opacity = 0.92
-            coreFilamentLayer.shadowRadius = 6.0
-            coreFilamentLayer.shadowOpacity = 0.78
-            fresnelRimGradient.opacity = 0.95
-            lowerMeniscusArc.opacity = 0.62
-
-        case .listening, .speaking:
-            // Authentic living optical caustic: thickens, undulates, and disperses chromatically on every word/syllable!
-            let shiftX = 0.10 * sin(phase * 3.1)
-            let yCenter: CGFloat = 0.46 - 0.035 * slow
-            let arch = side * (0.08 + 0.045 * energy)
-            let primaryThick = side * (0.055 + 0.115 * fast + 0.035 * flash)
-            let waveAmp = side * (0.012 + 0.095 * fast + 0.025 * flash)
-
-            let primaryPath = buildCausticRibbonPath(
-                in: lb,
-                centerYFraction: yCenter,
-                archLift: arch,
-                halfThickness: primaryThick,
-                waveAmp: waveAmp,
-                phaseShift: 0.0
-            )
-            let ghostPath = buildCausticRibbonPath(
-                in: lb,
-                centerYFraction: yCenter + 0.035,
-                archLift: arch * 0.80,
-                halfThickness: primaryThick * 0.82,
-                waveAmp: waveAmp * 1.18,
-                phaseShift: 0.95
-            )
-            let glowPath = buildCausticRibbonPath(
-                in: lb,
-                centerYFraction: yCenter,
-                archLift: arch,
-                halfThickness: side * (0.14 + 0.20 * energy),
-                waveAmp: waveAmp * 0.45,
-                phaseShift: 0.0
-            )
-            let corePath = buildCausticRibbonPath(
-                in: lb,
-                centerYFraction: yCenter,
-                archLift: arch,
-                halfThickness: side * (0.018 + 0.046 * fast + 0.024 * flash),
-                waveAmp: waveAmp * 0.92,
-                phaseShift: 0.0
-            )
-
-            primaryPrismMask.path = primaryPath
-            dispersionGhostMask.path = ghostPath
-            ambientGlowMask.path = glowPath
-            coreFilamentLayer.path = corePath
-
-            primaryPrismGradient.startPoint = CGPoint(x: 0.02 + shiftX, y: 0.35)
-            primaryPrismGradient.endPoint = CGPoint(x: 0.98 + shiftX, y: 0.65)
-            primaryPrismGradient.opacity = Float(0.70 + 0.30 * energy)
-            ambientCausticGlow.opacity = Float(0.28 + 0.54 * energy)
-            dispersionGhostGradient.opacity = Float(0.25 + 0.62 * energy)
-
-            coreFilamentLayer.opacity = Float(0.45 + 0.55 * energy)
-            coreFilamentLayer.shadowRadius = 4.0 + 9.0 * energy
-            coreFilamentLayer.shadowOpacity = Float(0.45 + 0.55 * energy)
-
-            // Fresnel glass rim & bottom meniscus catch internal bounce light on every syllable
-            fresnelRimGradient.opacity = Float(0.78 + 0.22 * energy)
-            lowerMeniscusArc.opacity = Float(0.40 + 0.55 * energy)
+        case .idle: modeVal = 0.0
+        case .listening: modeVal = 1.0
+        case .thinking: modeVal = 2.0
+        case .speaking: modeVal = 3.0
+        case .error: modeVal = 4.0
         }
 
-        CATransaction.commit()
+        var uniforms = OrbUniforms(
+            resolution: SIMD2<Float>(Float(metalLayer.drawableSize.width), Float(metalLayer.drawableSize.height)),
+            time: phase,
+            audioLevel: fastEnv,
+            slowLevel: slowEnv,
+            flash: syllableFlash,
+            mode: modeVal,
+            superellipseN: superellipseN,
+            tilt: SIMD2<Float>(tiltX, tiltY),
+            reduceMotion: UIAccessibility.isReduceMotionEnabled ? 1.0 : 0.0,
+            aspectScale: Float(bounds.width / max(1.0, bounds.height))
+        )
+
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = drawable.texture
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].storeAction = .store
+        pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0)
+
+        guard let cmd = queue.makeCommandBuffer(),
+              let enc = cmd.makeRenderCommandEncoder(descriptor: pass) else {
+            return
+        }
+        enc.setRenderPipelineState(pipeline)
+        enc.setFragmentBytes(&uniforms, length: MemoryLayout<OrbUniforms>.stride, index: 0)
+        enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        enc.endEncoding()
+        cmd.present(drawable)
+        cmd.commit()
     }
+
+    // MARK: - Runtime-Compiled Metal 2.0 Liquid Glass & Additive Simplex-Noise Plasma Shader
+
+    private static let metalShaderSource: String = """
+    #include <metal_stdlib>
+    using namespace metal;
+
+    struct OrbUniforms {
+        float2 resolution;
+        float time;
+        float audioLevel;
+        float slowLevel;
+        float flash;
+        float mode;
+        float superellipseN;
+        float2 tilt;
+        float reduceMotion;
+        float aspectScale;
+    };
+
+    struct VertexOut {
+        float4 position [[position]];
+        float2 uv;
+    };
+
+    // Full-screen single-triangle vertex shader (zero vertex buffer overhead)
+    vertex VertexOut orbVertex(uint vid [[vertex_id]]) {
+        float2 pos[3] = {
+            float2(-1.0, -1.0),
+            float2( 3.0, -1.0),
+            float2(-1.0,  3.0)
+        };
+        VertexOut out;
+        out.position = float4(pos[vid], 0.0, 1.0);
+        out.uv = pos[vid] * 0.5 + 0.5;
+        return out;
+    }
+
+    // Fast GPU 2D Simplex Noise (Ashima Arts)
+    static inline float3 mod289_3(float3 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
+    static inline float2 mod289_2(float2 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
+    static inline float3 permute3(float3 x) { return mod289_3(((x * 34.0) + 1.0) * x); }
+
+    static float snoise(float2 v) {
+        const float4 C = float4(0.211324865405187, 0.366025403784439, -0.577350269189626, 0.024390243902439);
+        float2 i = floor(v + dot(v, C.yy));
+        float2 x0 = v - i + dot(i, C.xx);
+        float2 i1 = (x0.x > x0.y) ? float2(1.0, 0.0) : float2(0.0, 1.0);
+        float4 x12 = x0.xyxy + C.xxzz;
+        x12.xy -= i1;
+        i = mod289_2(i);
+        float3 p = permute3(permute3(i.y + float3(0.0, i1.y, 1.0)) + i.x + float3(0.0, i1.x, 1.0));
+        float3 m = max(0.5 - float3(dot(x0, x0), dot(x12.xy, x12.xy), dot(x12.zw, x12.zw)), 0.0);
+        m = m * m;
+        m = m * m;
+        float3 x = 2.0 * fract(p * C.www) - 1.0;
+        float3 h = abs(x) - 0.5;
+        float3 ox = floor(x + 0.5);
+        float3 a0 = x - ox;
+        m *= 1.79284291400159 - 0.85373472095314 * (a0 * a0 + h * h);
+        float3 g;
+        g.x = a0.x * x0.x + h.x * x0.y;
+        g.yz = a0.yz * x12.xz + h.yz * x12.yw;
+        return 130.0 * dot(m, g);
+    }
+
+    static inline float superRadius(float2 p, float n) {
+        float2 ap = max(abs(p), float2(1e-5));
+        return pow(pow(ap.x, n) + pow(ap.y, n), 1.0 / n);
+    }
+
+    fragment float4 orbFragment(VertexOut in [[stage_in]], constant OrbUniforms &u [[buffer(0)]]) {
+        // p in [-1, 1], with p.y = -1 at TOP of orb and p.y = +1 at BOTTOM of orb
+        float2 p = in.uv * 2.0 - 1.0;
+        p.y = -p.y;
+
+        float n = clamp(u.superellipseN, 2.0, 2.8);
+        float r = superRadius(p, n);
+        float aa = 2.5 / max(min(u.resolution.x, u.resolution.y), 1.0);
+        float mask = 1.0 - smoothstep(1.0 - aa, 1.0 + aa, r);
+        if (mask <= 0.001) {
+            return float4(0.0);
+        }
+
+        // True spherical lens height z = sqrt(1 - r^2) and 3D surface normal
+        float rClamped = clamp(r, 0.0, 0.999);
+        float z = sqrt(max(0.0, 1.0 - rClamped * rClamped));
+        float3 N = normalize(float3(p.x, p.y, max(0.06, z)));
+
+        // Layer (d): Top 1/3 optical dark dome (#000) fading seamlessly into crystal-clear lower glass
+        float topDome = 1.0 - smoothstep(-0.84, 0.24, p.y);
+        float domeAlpha = topDome * (0.86 - 0.12 * z) + (1.0 - topDome) * 0.08;
+        float3 glassColor = float3(0.015, 0.018, 0.026) * (0.4 + 0.6 * topDome);
+
+        // Layer (b): Lower 20% thick crystal meniscus caustic & refractive edge darkening
+        float lowerArc = smoothstep(0.45, 0.98, p.y) * smoothstep(0.55, 0.98, r);
+        float meniscusGlow = pow(max(0.0, 1.0 - abs(r - 0.88) / 0.14), 2.5) * smoothstep(0.22, 0.88, p.y);
+        glassColor += float3(0.76, 0.88, 1.0) * (meniscusGlow * 0.28 + lowerArc * 0.14);
+
+        // Layer (e): 4-Layer Additive Sinusoidal + Simplex-Noise Spectral Plasma Waves
+        float t = (u.reduceMotion > 0.5) ? (u.time * 0.25) : u.time;
+        float energy = clamp(u.audioLevel, 0.0, 1.0);
+        float flash = clamp(u.flash, 0.0, 1.0);
+
+        float3 plasma = float3(0.0);
+        float waveBacking = 0.0;
+
+        // Horizontal taper smoothly to pinpoint ends inside curved glass sphere
+        float edgeFade = pow(clamp(1.0 - p.x * p.x * 1.06, 0.0, 1.0), 1.45);
+        // Natural spherical horizon curve (arches gently upward across sphere center, like reference photo)
+        float sphereHorizon = -0.11 - 0.12 * z + 0.05 * p.x * p.x;
+
+        if (u.mode > 1.5 && u.mode < 2.5) {
+            // THINKING: Waves contract into a slow, luminous swirling chromatic vortex
+            float2 q = p - float2(0.0, -0.06);
+            float qr = length(q);
+            float ang = atan2(q.y, q.x);
+            float swirl = ang + qr * 3.4 - t * 2.1;
+            float ringDist = abs(qr - (0.34 + 0.05 * sin(swirl * 2.0 + t)));
+            float n1 = snoise(float2(cos(swirl) * 1.8 + t * 0.6, sin(swirl) * 1.8 - t * 0.5));
+            float glow1 = exp(-pow((ringDist + n1 * 0.07) / 0.14, 2.0));
+            float glow2 = exp(-pow((ringDist - n1 * 0.06) / 0.10, 2.0));
+            float coreSpot = exp(-pow(qr / 0.28, 2.0)) * (0.45 + 0.20 * sin(t * 3.0));
+
+            float hueShift = fract(ang / 6.283185 + t * 0.28);
+            float3 cGold = float3(1.00, 0.82, 0.25);
+            float3 cCoral = float3(1.00, 0.34, 0.20);
+            float3 cEmerald = float3(0.18, 0.92, 0.68);
+            float3 cBlue = float3(0.18, 0.58, 1.00);
+            float3 cViolet = float3(0.68, 0.34, 1.00);
+
+            float3 cA = mix(cBlue, cEmerald, smoothstep(0.0, 0.33, hueShift));
+            cA = mix(cA, cGold, smoothstep(0.33, 0.62, hueShift));
+            cA = mix(cA, cCoral, smoothstep(0.62, 0.82, hueShift));
+            cA = mix(cA, cViolet, smoothstep(0.82, 1.0, hueShift));
+
+            plasma += cA * glow1 * 0.95;
+            plasma += mix(cEmerald, cViolet, 0.5 + 0.5 * sin(swirl)) * glow2 * 0.65;
+            plasma += float3(0.95, 0.98, 1.0) * coreSpot * 0.72;
+            waveBacking = clamp((glow1 + coreSpot) * 0.42, 0.0, 0.55);
+        } else {
+            // IDLE (0), LISTENING (1), SPEAKING (3), ERROR (4)
+            float isIdle = (u.mode < 0.5) ? 1.0 : 0.0;
+            float isListen = (u.mode > 0.5 && u.mode < 1.5) ? 1.0 : 0.0;
+            float isError = (u.mode > 3.5) ? 1.0 : 0.0;
+
+            float amp = mix(0.015, 0.055 + 0.24 * energy + 0.05 * flash, 1.0 - isIdle);
+            float baseThick = mix(0.075, 0.095 + 0.14 * energy + 0.04 * flash, 1.0 - isIdle);
+            float speed = mix(0.45, 2.2 + 1.4 * energy, 1.0 - isIdle);
+
+            // 5-color optical spectrum along x (Gold, Orange-Red, Emerald, Sapphire Blue, Violet)
+            float uNorm = clamp(p.x * 0.5 + 0.5, 0.0, 1.0);
+            float3 colGold = float3(1.00, 0.84, 0.26);
+            float3 colCoral = float3(1.00, 0.34, 0.18);
+            float3 colEmerald = float3(0.16, 0.92, 0.66);
+            float3 colBlue = float3(0.18, 0.56, 1.00);
+            float3 colViolet = float3(0.68, 0.34, 1.00);
+
+            // 4 additive wave ribbons with distinct harmonic frequencies & Simplex noise fields
+            float w1Offset = (sin(p.x * 3.1 + t * speed * 1.15) * 0.55 + snoise(float2(p.x * 1.8 + t * 0.75, 0.4)) * 0.60) * amp * edgeFade;
+            float w2Offset = (sin(p.x * 4.4 - t * speed * 1.45 + 1.1) * 0.50 + snoise(float2(p.x * 2.2 - t * 0.90, 2.1)) * 0.55) * amp * 1.15 * edgeFade;
+            float w3Offset = (cos(p.x * 2.6 + t * speed * 0.95 + 2.3) * 0.50 + snoise(float2(p.x * 1.5 + t * 0.60, 4.7)) * 0.55) * amp * 0.90 * edgeFade;
+            float w4Offset = (sin(p.x * 5.6 + t * speed * 1.80 + 0.5) * 0.40 + snoise(float2(p.x * 2.8 + t * 1.10, 7.3)) * 0.45) * amp * 0.75 * edgeFade;
+
+            float d1 = abs(p.y - (sphereHorizon + w1Offset));
+            float d2 = abs(p.y - (sphereHorizon + 0.025 + w2Offset));
+            float d3 = abs(p.y - (sphereHorizon - 0.020 + w3Offset));
+            float d4 = abs(p.y - (sphereHorizon + w4Offset));
+
+            float g1 = exp(-pow(d1 / (baseThick * 1.15), 2.0)) * edgeFade;
+            float g2 = exp(-pow(d2 / (baseThick * 0.95), 2.0)) * edgeFade;
+            float g3 = exp(-pow(d3 / (baseThick * 1.05), 2.0)) * edgeFade;
+            float g4 = exp(-pow(d4 / (baseThick * 0.58), 2.0)) * edgeFade;
+
+            // Spatial prismatic gradients across each wave ribbon
+            float3 c1 = mix(colBlue, mix(colGold, colCoral, smoothstep(0.45, 0.85, uNorm)), smoothstep(0.18, 0.65, uNorm));
+            float3 c2 = mix(colEmerald, colViolet, smoothstep(0.15, 0.88, uNorm));
+            float3 c3 = mix(colCoral, colBlue, smoothstep(0.10, 0.85, uNorm));
+            float3 c4 = mix(colGold, colEmerald, smoothstep(0.20, 0.80, uNorm));
+
+            // Listening shifts gently warmer gold/amber while preserving optical crystal spectrum
+            if (isListen > 0.5) {
+                c1 = mix(c1, colGold, 0.52);
+                c2 = mix(c2, colCoral, 0.42);
+                c3 = mix(c3, float3(1.0, 0.74, 0.28), 0.45);
+            }
+            if (isError > 0.5) {
+                c1 = float3(1.0, 0.24, 0.22);
+                c2 = float3(1.0, 0.48, 0.20);
+                c3 = float3(0.95, 0.20, 0.35);
+            }
+
+            float gain = mix(0.74, 0.82 + 0.48 * energy + 0.32 * flash, 1.0 - isIdle);
+            plasma += c1 * g1 * (0.95 * gain);
+            plasma += c2 * g2 * (0.68 * gain);
+            plasma += c3 * g3 * (0.62 * gain);
+            plasma += c4 * g4 * (0.55 * gain);
+
+            // Incandescent white-hot optical core along central wave intersection
+            float coreIntensity = exp(-pow(d1 / (baseThick * 0.34), 2.0)) * edgeFade * (0.72 + 0.55 * energy + 0.45 * flash);
+            plasma += float3(1.0, 0.99, 0.96) * coreIntensity;
+
+            // Soft optical dark halo right behind the wave ribbon so bright colors stay jewel-rich on white iOS screens
+            float wideGlow = exp(-pow((p.y - sphereHorizon) / (baseThick * 2.4), 2.0)) * edgeFade;
+            waveBacking = wideGlow * mix(0.36, 0.48 + 0.16 * energy, 1.0 - isIdle);
+        }
+
+        // Layer (c) + (f): 1pt Physical Fresnel Glass Rim + R/G/B Chromatic Dispersion at outer edge
+        float fresnel = pow(1.0 - z, 3.6);
+        float edgeBand = smoothstep(0.68, 0.995, r);
+        float rimR = smoothstep(0.84, 0.985, superRadius(p * 1.028, n)) * (1.0 - smoothstep(0.985, 1.02, superRadius(p * 1.028, n)));
+        float rimG = smoothstep(0.86, 0.990, r) * (1.0 - smoothstep(0.990, 1.01, r));
+        float rimB = smoothstep(0.84, 0.985, superRadius(p * 0.972, n)) * (1.0 - smoothstep(0.985, 1.015, superRadius(p * 0.972, n)));
+
+        float bottomBoost = 0.52 + 0.85 * smoothstep(-0.15, 0.92, p.y);
+        float3 dispersionRim = float3(rimR * 1.05, rimG * 1.00, rimB * 1.15) * bottomBoost;
+        // Subtle iridescent hue along the Fresnel glass rim
+        float rimAngle = atan2(p.y, p.x);
+        float3 rimIridescence = 0.82 + 0.18 * cos(rimAngle * 2.0 + float3(0.0, 2.1, 4.2) + t * 0.7);
+        float3 fresnelColor = (dispersionRim * 0.65 + rimIridescence * fresnel * bottomBoost * 0.58) * edgeBand;
+
+        // Layer (g): CoreMotion Gyroscope-Driven Crystal Specular Glint
+        float3 V = float3(0.0, 0.0, 1.0);
+        float3 L = normalize(float3(-0.30 + u.tilt.x * 0.45, -0.58 + u.tilt.y * 0.45, 0.76));
+        float3 H = normalize(L + V);
+        float specSharp = pow(max(0.0, dot(N, H)), 42.0) * 0.48;
+        float specSoft = pow(max(0.0, dot(N, H)), 10.0) * 0.12;
+        float3 specular = float3(0.96, 0.98, 1.0) * (specSharp + specSoft);
+
+        // Soft filmic HDR rolloff so overlapping additive plasma glows smoothly into pure white without harsh banding
+        float3 hdrPlasma = plasma / (1.0 + plasma * 0.38);
+
+        // Combine optical glass body + additive plasma + Fresnel rim + specular glint (premultiplied alpha)
+        float baseAlpha = clamp(domeAlpha + waveBacking + fresnel * 0.35 + meniscusGlow * 0.22, 0.0, 0.94);
+        float plasmaLuma = max(hdrPlasma.r, max(hdrPlasma.g, hdrPlasma.b));
+        float rimLuma = max(fresnelColor.r, max(fresnelColor.g, fresnelColor.b));
+
+        float3 composedRGB = glassColor * baseAlpha + hdrPlasma + fresnelColor + specular;
+        float finalAlpha = clamp(baseAlpha + plasmaLuma * 0.82 + rimLuma * 0.68 + specSharp * 0.75, 0.0, 1.0);
+
+        // Ensure valid premultiplied alpha bounds (rgb <= alpha) for clean Metal compositing on white & dark wallpapers
+        composedRGB = min(composedRGB, float3(finalAlpha));
+        return float4(composedRGB * mask, finalAlpha * mask);
+    }
+    """
 }

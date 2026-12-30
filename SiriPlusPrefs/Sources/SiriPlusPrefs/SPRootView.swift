@@ -289,10 +289,11 @@ struct SPRootView: View {
                     Text("Nguồn giọng đọc")
                     Spacer()
                     Picker(preferences.ttsEngine, selection: $preferences.ttsEngine) {
-                        Text("EverAI V2.0 — Thùy Trang (Giống mẫu)").tag("EverAI")
-                        Text("Gemini Neural Nữ (Miễn phí, key Gemini)").tag("GeminiNeural")
-                        Text("FPT.AI Neural (Ban Mai / Linh San)").tag("FPTNeural")
-                        Text("Google Tiếng Việt (Nguyên bản, không key)").tag("Google")
+                        Text("FPT.AI Neural — Miễn phí 100k ký tự/tháng (Ban Mai)").tag("FPTNeural")
+                        Text("Gemini Neural Nữ — Miễn phí AI Studio (key Gemini)").tag("GeminiNeural")
+                        Text("Custom TTS Miễn phí (VieNeu-TTS / Piper / Server riêng)").tag("CustomTTS")
+                        Text("EverAI V2.0 — Thùy Trang (Cần key EverAI)").tag("EverAI")
+                        Text("Google Tiếng Việt (Nguyên bản, không cần key)").tag("Google")
                         Text("iOS Ngoại tuyến (Giọng Linh)").tag("iOS")
                     }
                     .pickerStyle(MenuPickerStyle())
@@ -421,16 +422,47 @@ struct SPRootView: View {
                     Text("Giọng FPT.AI")
                     Spacer()
                     Picker(preferences.fptVoice, selection: $preferences.fptVoice) {
-                        Text("Ban Mai (Nữ Miền Bắc)").tag("banmai")
+                        Text("Ban Mai (Nữ Miền Bắc — Nhẹ nhàng)").tag("banmai")
                         Text("Linh San (Nữ Miền Nam)").tag("linhsan")
                         Text("Mỹ An (Nữ Miền Trung)").tag("myan")
                     }
                     .pickerStyle(MenuPickerStyle())
                 }
-                SecureField("Dán FPT.AI API Key (console.fpt.ai)", text: $preferences.fptApiKey)
+                SecureField("Dán FPT.AI API Key miễn phí (console.fpt.ai)", text: $preferences.fptApiKey)
                     .textFieldStyle(RoundedBorderTextFieldStyle())
                     .autocapitalization(.none)
                     .disableAutocorrection(true)
+                HStack {
+                    Text("Miễn phí 100.000 ký tự/tháng, không cần thẻ tín dụng.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    Button("Lấy key miễn phí") {
+                        if let url = URL(string: "https://console.fpt.ai") {
+                            UIApplication.shared.open(url, options: [:], completionHandler: nil)
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundColor(.blue)
+                }
+            }
+        } else if preferences.ttsEngine == "CustomTTS" {
+            VStack(alignment: .leading, spacing: 8) {
+                TextField("URL máy chủ (/v1/audio/speech)", text: $preferences.customTTSUrl)
+                    .textFieldStyle(RoundedBorderTextFieldStyle())
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                TextField("Tên giọng (ví dụ: ngoc_lan hoặc thuytrang)", text: $preferences.customTTSVoice)
+                    .textFieldStyle(RoundedBorderTextFieldStyle())
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                SecureField("API Key / Token (để trống nếu không cần)", text: $preferences.customTTSApiKey)
+                    .textFieldStyle(RoundedBorderTextFieldStyle())
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                Text("Hỗ trợ mọi máy chủ TTS miễn phí chuẩn OpenAI /v1/audio/speech như VieNeu-TTS (nhân bản giọng Thùy Trang) hoặc Piper TTS chạy trên PC / HuggingFace.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
             }
         }
     }

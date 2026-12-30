@@ -1,8 +1,8 @@
 Package: vn.bvn.siriplus
 Name: SiriPlus
-Version: 4.2
+Version: 4.3
 Architecture: iphoneos-arm64
-Description: Trợ lý AI Tiếng Việt cho iOS — giao diện Liquid Glass, giữ nút nổi để hỏi, chuyển Hey Siri sang Tiếng Việt, bộ não cá nhân và giọng nữ Neural.
+Description: Trợ lý AI Tiếng Việt cho iOS — nút cầu kính lỏng 3D Metal + Core Haptics, giữ để hỏi, Hey Siri Tiếng Việt, bộ não cá nhân và giọng nữ miễn phí.
 Maintainer: Bvn Repo
 Author: Uckermark
 Section: Tweaks

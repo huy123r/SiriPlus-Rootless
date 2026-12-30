@@ -177,6 +177,34 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
                 }
             }
 
+            // 3b. Custom Free / Self-Hosted TTS Server (OpenAI /v1/audio/speech compatible: VieNeu-TTS, Piper, HuggingFace)
+            if engineMode == "CustomTTS" {
+                let customURL = settings.customTTSUrl
+                if customURL.isEmpty {
+                    fallbackReason = "Custom TTS: Chưa nhập đường dẫn máy chủ TTS"
+                } else {
+                    let result = self.fetchCustomOpenAITTS(
+                        text: cleaned,
+                        endpointURL: customURL,
+                        voice: settings.customTTSVoice,
+                        apiKey: settings.customTTSApiKey,
+                        rate: rate
+                    )
+                    if let audioData = result.data {
+                        guard self.isCurrent(currentGen) else { return }
+                        self.reportTTSStatus("Custom TTS (\(settings.customTTSVoice)): Hoạt động tốt")
+                        let ext = (audioData.prefix(4) == Data("RIFF".utf8)) ? "wav" : "mp3"
+                        if self.playViaAVAudioPlayer(data: audioData, fileExt: ext, rate: 1.0, generation: currentGen) {
+                            self.deactivateAudioSession(generation: currentGen)
+                            return
+                        }
+                        fallbackReason = "Custom TTS: Không phát được tệp âm thanh trả về"
+                    } else {
+                        fallbackReason = result.error ?? "Custom TTS: Lỗi kết nối máy chủ"
+                    }
+                }
+            }
+
             // Report exact reason if an API voice had to fall back to Google Native
             if let reason = fallbackReason {
                 NSLog("[SiriPlus] TTS fallback -> Google Native (%@)", reason)
@@ -613,6 +641,68 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
         appendLE(dataSize)
         wav.append(pcmData)
         return wav
+    }
+
+    // MARK: - 3b. Custom OpenAI-Compatible TTS Server (Free VieNeu-TTS Voice Clone / Piper / Self-Hosted)
+
+    private func fetchCustomOpenAITTS(
+        text: String,
+        endpointURL: String,
+        voice: String,
+        apiKey: String,
+        rate: Float
+    ) -> (data: Data?, error: String?) {
+        var normalized = endpointURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        while normalized.hasSuffix("/") { normalized.removeLast() }
+        if !normalized.contains("/audio/speech") && !normalized.contains("/tts") && !normalized.contains("?") {
+            normalized += "/v1/audio/speech"
+        }
+        guard let url = URL(string: normalized) else {
+            return (nil, "Custom TTS: URL không hợp lệ")
+        }
+
+        let body: [String: Any] = [
+            "model": "tts-1",
+            "input": text,
+            "voice": voice.isEmpty ? "ngoc_lan" : voice,
+            "speed": Double(min(1.5, max(0.75, rate))),
+            "response_format": "mp3"
+        ]
+
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 25
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !apiKey.isEmpty {
+            req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body, options: [])
+
+        let (data, response, error) = URLSession.shared.synchronousDataTask(with: req)
+        if let error = error {
+            return (nil, "Custom TTS lỗi mạng: \(error.localizedDescription)")
+        }
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard let data = data, data.count > 128 else {
+            return (nil, "Custom TTS lỗi HTTP \(code)")
+        }
+        guard code == 200 else {
+            let preview = String(data: data.prefix(120), encoding: .utf8) ?? "HTTP \(code)"
+            return (nil, "Custom TTS (\(code)): \(preview)")
+        }
+
+        // If server returned JSON pointing to an audio URL, download it automatically
+        if let firstByte = data.first, firstByte == UInt8(ascii: "{"),
+           let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any] {
+            if let link = (json["audio_url"] as? String) ?? (json["url"] as? String) ?? (json["audio"] as? String),
+               let downloaded = downloadAudioURL(link, timeout: 15, bearerToken: apiKey.isEmpty ? nil : apiKey) {
+                return (downloaded, nil)
+            }
+            if let errMsg = (json["error"] as? String) ?? (json["message"] as? String) {
+                return (nil, "Custom TTS: \(errMsg)")
+            }
+        }
+        return (data, nil)
     }
 
     // MARK: - 4. Native Google Vietnamese Fallback (Clean, Zero Pitch Shifting, Parallel Prefetch)

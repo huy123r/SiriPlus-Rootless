@@ -31,10 +31,10 @@ struct Settings {
     var customBaseURL: String = ""
     var customModel: String = ""
 
-    // Vietnamese expressive neural female voice settings (v4.0 — EverAI Thùy Trang, Gemini Neural, FPT.AI, Google, iOS)
+    // Vietnamese expressive neural female voice settings (EverAI, FPT.AI Free, Gemini Free, Custom TTS, Google, iOS)
     var vietnameseMode: Bool = true
     var vietnameseVoice: Bool = true
-    var ttsEngine: String = "GeminiNeural"     // "EverAI", "GeminiNeural", "FPTNeural", "Google", "iOS"
+    var ttsEngine: String = "GeminiNeural"     // "FPTNeural", "GeminiNeural", "CustomTTS", "EverAI", "Google", "iOS"
     var everaiApiKey: String = ""
     var everaiVoiceCode: String = "vi_female_thuytrang_mb"
     var everaiModel: String = "everai-v2.0"
@@ -42,6 +42,9 @@ struct Settings {
     var fptVoice: String = "banmai"            // "banmai", "linhsan", "myan"
     var geminiTTSVoice: String = "Vindemiatrix" // "Vindemiatrix", "Sulafat", "Aoede", "Leda"
     var geminiTTSModel: String = "gemini-3.8-flash-tts"
+    var customTTSUrl: String = ""
+    var customTTSVoice: String = "ngoc_lan"
+    var customTTSApiKey: String = ""
     var speechRate: Double = 1.00
     var showFloatingButton: Bool = true
     var heySiriVietnameseBridge: Bool = true
@@ -92,7 +95,7 @@ struct Settings {
         self.vietnameseVoice = dictionary["vietnameseVoice"] as? Bool ?? true
         let rawEngine = Settings.nonEmpty(dictionary["ttsEngine"] as? String, fallback: "GeminiNeural")
         // Migrate deprecated pitch-shifted engine IDs cleanly to real neural voice
-        let validEngines: Set<String> = ["EverAI", "GeminiNeural", "FPTNeural", "Google", "iOS"]
+        let validEngines: Set<String> = ["EverAI", "GeminiNeural", "FPTNeural", "CustomTTS", "Google", "iOS"]
         self.ttsEngine = validEngines.contains(rawEngine) ? rawEngine : "GeminiNeural"
         self.everaiApiKey = (dictionary["everaiApiKey"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         self.everaiVoiceCode = Settings.nonEmpty(dictionary["everaiVoiceCode"] as? String, fallback: "vi_female_thuytrang_mb")
@@ -101,6 +104,9 @@ struct Settings {
         self.fptVoice = Settings.nonEmpty(dictionary["fptVoice"] as? String, fallback: "banmai")
         self.geminiTTSVoice = Settings.nonEmpty(dictionary["geminiTTSVoice"] as? String, fallback: "Vindemiatrix")
         self.geminiTTSModel = Settings.nonEmpty(dictionary["geminiTTSModel"] as? String, fallback: "gemini-3.8-flash-tts")
+        self.customTTSUrl = (dictionary["customTTSUrl"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        self.customTTSVoice = Settings.nonEmpty(dictionary["customTTSVoice"] as? String, fallback: "ngoc_lan")
+        self.customTTSApiKey = (dictionary["customTTSApiKey"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         self.speechRate = min(1.5, max(0.75, dictionary["speechRate"] as? Double ?? 1.00))
         self.showFloatingButton = dictionary["showFloatingButton"] as? Bool ?? true
         self.heySiriVietnameseBridge = dictionary["heySiriVietnameseBridge"] as? Bool ?? true

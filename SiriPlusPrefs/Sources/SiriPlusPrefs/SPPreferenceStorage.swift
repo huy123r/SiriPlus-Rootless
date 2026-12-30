@@ -74,6 +74,9 @@ final class SPPreferenceStorage: ObservableObject {
     @Published(key: "fptVoice", registry: kSiriPlusPrefsRegistry) var fptVoice: String = "banmai"
     @Published(key: "geminiTTSVoice", registry: kSiriPlusPrefsRegistry) var geminiTTSVoice: String = "Vindemiatrix"
     @Published(key: "geminiTTSModel", registry: kSiriPlusPrefsRegistry) var geminiTTSModel: String = "gemini-3.8-flash-tts"
+    @Published(key: "customTTSUrl", registry: kSiriPlusPrefsRegistry) var customTTSUrl: String = ""
+    @Published(key: "customTTSVoice", registry: kSiriPlusPrefsRegistry) var customTTSVoice: String = "ngoc_lan"
+    @Published(key: "customTTSApiKey", registry: kSiriPlusPrefsRegistry) var customTTSApiKey: String = ""
     @Published(key: "speechRate", registry: kSiriPlusPrefsRegistry) var speechRate: Double = 1.00
     @Published(key: "showFloatingButton", registry: kSiriPlusPrefsRegistry) var showFloatingButton: Bool = true
     @Published(key: "heySiriVietnameseBridge", registry: kSiriPlusPrefsRegistry) var heySiriVietnameseBridge: Bool = true
@@ -114,7 +117,7 @@ final class SPPreferenceStorage: ObservableObject {
         }
 
         // Migrate deprecated pitch-shifted TTS engine values cleanly
-        let validEngines: Set<String> = ["EverAI", "GeminiNeural", "FPTNeural", "Google", "iOS"]
+        let validEngines: Set<String> = ["EverAI", "GeminiNeural", "FPTNeural", "CustomTTS", "Google", "iOS"]
         if !validEngines.contains(self.ttsEngine) {
             self.ttsEngine = "GeminiNeural"
         }
