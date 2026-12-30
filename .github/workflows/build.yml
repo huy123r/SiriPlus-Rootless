@@ -24,8 +24,8 @@ jobs:
       - name: Install Theos and extract PrivateFramework link stubs
         run: |
           git clone --recursive --depth 1 --shallow-submodules https://github.com/theos/theos.git "$THEOS"
-          "$THEOS/bin/install-sdk" latest
-          mkdir -p "$THEOS/lib/private-stubs"
+          mkdir -p "$THEOS/sdks" "$THEOS/lib/private-stubs"
+          curl -fsSL "https://github.com/theos/sdks/releases/latest/download/iPhoneOS16.5.sdk.tar.xz" | tar -xJf - -C "$THEOS/sdks"
           SDK16="$THEOS/sdks/iPhoneOS16.5.sdk"
           cp -R "$SDK16/System/Library/PrivateFrameworks/AssistantServices.framework" "$THEOS/lib/private-stubs/"
           cp -R "$SDK16/System/Library/PrivateFrameworks/SAObjects.framework" "$THEOS/lib/private-stubs/"
