@@ -275,8 +275,7 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
                 newEngine.attach(eq)
 
                 // Every node shares exact canonical Stereo 44.1kHz Float32 format (zero iOS 15 CoreAudio mismatch!)
-                var objcErr: NSError?
-                let graphOK = ObjCBridge.runSafely({
+                try ObjCBridge.runSafely {
                     newEngine.connect(player, to: timePitch, format: stereoFormat)
                     newEngine.connect(timePitch, to: eq, format: stereoFormat)
                     newEngine.connect(eq, to: newEngine.mainMixerNode, format: stereoFormat)
@@ -302,9 +301,6 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
                         }
                     }
                     newEngine.prepare()
-                }, error: &objcErr)
-                guard graphOK else {
-                    throw objcErr ?? NSError(domain: "SiriPlusDSP", code: 2, userInfo: [NSLocalizedDescriptionKey: "Audio graph NSException"])
                 }
 
                 try newEngine.start()
