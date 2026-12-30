@@ -66,7 +66,12 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
 
     func speak(_ rawText: String) {
         let cleaned = sanitizeForSpeech(rawText)
-        guard !cleaned.isEmpty else { return }
+        guard !cleaned.isEmpty else {
+            DispatchQueue.main.async {
+                self.onSpeakingStateChanged?(false)
+            }
+            return
+        }
 
         // Always reload preferences directly from disk so newly pasted TTS API keys take effect immediately!
         PreferenceManager.shared.updatePreferences()
@@ -87,7 +92,6 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
         }
 
         workerQueue.async {
-            self.setOnlineSpeaking(true, generation: currentGen)
             defer {
                 self.setOnlineSpeaking(false, generation: currentGen)
             }
@@ -468,7 +472,7 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
         lock.lock()
         let cached = discoveredGeminiTTSModel
         lock.unlock()
-        for m in [cached, model, "gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-3.1-flash-tts-preview", "gemini-3.1-flash-tts", "gemini-2.5-flash-preview-tts"] {
+        for m in [cached, model, "gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-tts", "gemini-2.5-flash-preview-tts", "gemini-3.1-flash-tts-preview"] {
             if let m = m, !m.isEmpty, !candidates.contains(m) {
                 candidates.append(m)
             }
@@ -657,8 +661,10 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
         if !normalized.contains("/audio/speech") && !normalized.contains("/tts") && !normalized.contains("?") {
             normalized += "/v1/audio/speech"
         }
-        guard let url = URL(string: normalized) else {
-            return (nil, "Custom TTS: URL không hợp lệ")
+        guard let url = URL(string: normalized),
+              let scheme = url.scheme?.lowercased(),
+              (scheme == "http" || scheme == "https") else {
+            return (nil, "Custom TTS: URL phải bắt đầu bằng http:// hoặc https://")
         }
 
         let body: [String: Any] = [
@@ -686,9 +692,18 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
         guard let data = data, data.count > 128 else {
             return (nil, "Custom TTS lỗi HTTP \(code)")
         }
+        guard data.count <= 15_000_000 else {
+            return (nil, "Custom TTS: Tệp âm thanh trả về quá lớn (>15 MB)")
+        }
         guard code == 200 else {
             let preview = String(data: data.prefix(120), encoding: .utf8) ?? "HTTP \(code)"
             return (nil, "Custom TTS (\(code)): \(preview)")
+        }
+
+        // Guard against misconfigured server returning an HTML webpage instead of audio
+        let headASCII = (String(data: data.prefix(32), encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if headASCII.hasPrefix("<!doctype") || headASCII.hasPrefix("<html") {
+            return (nil, "Custom TTS: Máy chủ trả về trang HTML thay vì âm thanh")
         }
 
         // If server returned JSON pointing to an audio URL, download it automatically
@@ -804,8 +819,11 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
 
                 let player = try AVAudioPlayer(contentsOf: tempURL)
                 player.delegate = self
-                player.enableRate = true
-                player.rate = min(1.5, max(0.75, rate))
+                let clampedRate = min(1.5, max(0.75, rate))
+                if abs(clampedRate - 1.0) > 0.01 {
+                    player.enableRate = true
+                    player.rate = clampedRate
+                }
                 player.volume = 1.0
                 player.isMeteringEnabled = true
                 player.prepareToPlay()
@@ -813,14 +831,17 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
                 started = player.play()
 
                 if started {
+                    self.setOnlineSpeaking(true, generation: expectedGen)
                     self.meterTimer?.invalidate()
-                    self.meterTimer = Timer.scheduledTimer(withTimeInterval: 0.033, repeats: true) { [weak self] _ in
+                    let t = Timer(timeInterval: 0.033, repeats: true) { [weak self] _ in
                         guard let self = self, let p = self.audioPlayer, p.isPlaying else { return }
                         p.updateMeters()
                         let db = p.averagePower(forChannel: 0)
                         let norm = max(0.0, min(1.0, (db + 42.0) / 36.0))
                         self.onAudioLevelChanged?(norm)
                     }
+                    RunLoop.main.add(t, forMode: .common)
+                    self.meterTimer = t
                 }
             } catch {
                 NSLog("[SiriPlus] AVAudioPlayer error: %@", error.localizedDescription)
@@ -926,7 +947,7 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
     private func setOnlineSpeaking(_ speaking: Bool, generation expectedGen: Int) {
         var shouldNotify = false
         lock.lock()
-        if generation == expectedGen {
+        if generation == expectedGen && isPlayingOnlineAudio != speaking {
             isPlayingOnlineAudio = speaking
             shouldNotify = true
         }

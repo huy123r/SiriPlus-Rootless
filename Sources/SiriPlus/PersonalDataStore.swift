@@ -300,7 +300,7 @@ final class PersonalDataStore {
         }
 
         let stopWords: Set<String> = [
-            "toi", "minh", "ban", "cua", "cho", "hay", "hay", "biet", "la", "gi", "nao",
+            "toi", "minh", "ban", "cua", "cho", "hay", "biet", "la", "gi", "nao",
             "co", "khong", "ve", "trong", "nay", "mai", "hom", "ngay", "nhung", "cac", "mot", "voi"
         ]
         let queryTokens = Set(normQuery.split(separator: " ").map(String.init).filter { $0.count >= 2 && !stopWords.contains($0) })

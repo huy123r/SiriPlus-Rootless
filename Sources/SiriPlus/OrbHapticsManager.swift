@@ -216,13 +216,15 @@ final class OrbHapticsManager {
     func startThinkingPulse() {
         stopThinkingPulse()
         play(thinkingBeatPattern, fallbackStyle: .light)
-        thinkingTimer = Timer.scheduledTimer(withTimeInterval: 1.2, repeats: true) { [weak self] _ in
+        let t = Timer(timeInterval: 1.2, repeats: true) { [weak self] _ in
             guard let self = self else { return }
             if self.supportsHaptics, let eng = self.engine, let pat = self.thinkingBeatPattern {
                 try? eng.start()
                 try? eng.makePlayer(with: pat).start(atTime: CHHapticTimeImmediate)
             }
         }
+        RunLoop.main.add(t, forMode: .common)
+        thinkingTimer = t
     }
 
     func stopThinkingPulse() {

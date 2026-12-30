@@ -285,19 +285,22 @@ struct SPRootView: View {
 
             if preferences.vietnameseVoice {
                 Divider()
-                HStack {
+                VStack(alignment: .leading, spacing: 6) {
                     Text("Nguồn giọng đọc")
-                    Spacer()
-                    Picker(preferences.ttsEngine, selection: $preferences.ttsEngine) {
-                        Text("FPT.AI Neural — Miễn phí 100k ký tự/tháng (Ban Mai)").tag("FPTNeural")
-                        Text("Gemini Neural Nữ — Miễn phí AI Studio (key Gemini)").tag("GeminiNeural")
-                        Text("Custom TTS Miễn phí (VieNeu-TTS / Piper / Server riêng)").tag("CustomTTS")
-                        Text("EverAI V2.0 — Thùy Trang (Cần key EverAI)").tag("EverAI")
-                        Text("Google Tiếng Việt (Nguyên bản, không cần key)").tag("Google")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                    Picker("Nguồn giọng đọc", selection: $preferences.ttsEngine) {
+                        Text("FPT.AI Neural (Miễn phí 100k/tháng)").tag("FPTNeural")
+                        Text("Gemini Neural Nữ (AI Studio miễn phí)").tag("GeminiNeural")
+                        Text("Custom TTS Miễn phí (VieNeu / Piper)").tag("CustomTTS")
+                        Text("EverAI V2.0 — Thùy Trang").tag("EverAI")
+                        Text("Google Tiếng Việt (Không cần key)").tag("Google")
                         Text("iOS Ngoại tuyến (Giọng Linh)").tag("iOS")
                     }
                     .pickerStyle(MenuPickerStyle())
+                    .labelsHidden()
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
 
                 voiceEngineDetailView()
 
@@ -358,10 +361,11 @@ struct SPRootView: View {
         if preferences.ttsEngine == "EverAI" {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("Giọng nữ EverAI")
-                    Spacer()
+                    Text("Giọng EverAI")
+                        .fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 8)
                     Picker(preferences.everaiVoiceCode, selection: $preferences.everaiVoiceCode) {
-                        Text("Thùy Trang (Nữ Bắc — Nhẹ nhàng)").tag("vi_female_thuytrang_mb")
+                        Text("Thùy Trang (Nữ Bắc)").tag("vi_female_thuytrang_mb")
                         Text("Hà Linh (Nữ Bắc)").tag("vi_female_halinh_mb")
                         Text("Hoài An (Nữ Bắc)").tag("vi_female_hoaian_mb")
                         Text("Huyền Anh (Nữ Bắc)").tag("vi_female_huyenanh_mb")
@@ -369,6 +373,7 @@ struct SPRootView: View {
                         Text("Hạ Cúc (Nữ Bắc)").tag("vi_female_hacuc_mb")
                     }
                     .pickerStyle(MenuPickerStyle())
+                    .lineLimit(1)
                 }
 
                 SecureField("Dán EverAI API Key (everai.vn/api)", text: $preferences.everaiApiKey)
@@ -382,7 +387,7 @@ struct SPRootView: View {
                     .disableAutocorrection(true)
 
                 HStack {
-                    Text("Mô hình: everai-v2.0 (tự dự phòng nếu trống key)")
+                    Text("Mô hình: everai-v2.0")
                         .font(.caption)
                         .foregroundColor(.secondary)
                     Spacer()
@@ -393,50 +398,57 @@ struct SPRootView: View {
                     }
                     .font(.caption)
                     .foregroundColor(.blue)
+                    .fixedSize(horizontal: true, vertical: false)
                 }
             }
         } else if preferences.ttsEngine == "GeminiNeural" {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("Giọng nữ Neural")
-                    Spacer()
+                    Text("Giọng Neural")
+                        .fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 8)
                     Picker(preferences.geminiTTSVoice, selection: $preferences.geminiTTSVoice) {
-                        Text("Vindemiatrix (Nhẹ nhàng, truyền cảm)").tag("Vindemiatrix")
-                        Text("Sulafat (Ấm áp, tự nhiên)").tag("Sulafat")
-                        Text("Aoede (Trẻ trung, thoải mái)").tag("Aoede")
-                        Text("Leda (Trong trẻo, mượt mà)").tag("Leda")
+                        Text("Vindemiatrix (Nhẹ nhàng)").tag("Vindemiatrix")
+                        Text("Sulafat (Ấm áp)").tag("Sulafat")
+                        Text("Aoede (Trẻ trung)").tag("Aoede")
+                        Text("Leda (Trong trẻo)").tag("Leda")
                     }
                     .pickerStyle(MenuPickerStyle())
+                    .lineLimit(1)
                 }
                 SecureField("Dán Gemini API Key (aistudio.google.com)", text: $preferences.geminiApiKey)
                     .textFieldStyle(RoundedBorderTextFieldStyle())
                     .autocapitalization(.none)
                     .disableAutocorrection(true)
-                Text("Tự động đồng bộ với Gemini API Key (dùng được ngay cả khi chat bằng Groq). Tự dò mô hình TTS mới nhất của Google.")
+                Text("Đồng bộ với Gemini API Key (dùng được ngay cả khi chat bằng Groq). Tự dò mô hình TTS mới nhất.")
                     .font(.caption)
                     .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         } else if preferences.ttsEngine == "FPTNeural" {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text("Giọng FPT.AI")
-                    Spacer()
+                        .fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 8)
                     Picker(preferences.fptVoice, selection: $preferences.fptVoice) {
-                        Text("Ban Mai (Nữ Miền Bắc — Nhẹ nhàng)").tag("banmai")
-                        Text("Linh San (Nữ Miền Nam)").tag("linhsan")
-                        Text("Mỹ An (Nữ Miền Trung)").tag("myan")
+                        Text("Ban Mai (Nữ Bắc)").tag("banmai")
+                        Text("Linh San (Nữ Nam)").tag("linhsan")
+                        Text("Mỹ An (Nữ Trung)").tag("myan")
                     }
                     .pickerStyle(MenuPickerStyle())
+                    .lineLimit(1)
                 }
                 SecureField("Dán FPT.AI API Key miễn phí (console.fpt.ai)", text: $preferences.fptApiKey)
                     .textFieldStyle(RoundedBorderTextFieldStyle())
                     .autocapitalization(.none)
                     .disableAutocorrection(true)
                 HStack {
-                    Text("Miễn phí 100.000 ký tự/tháng, không cần thẻ tín dụng.")
+                    Text("Miễn phí 100.000 ký tự/tháng, không cần thẻ.")
                         .font(.caption)
                         .foregroundColor(.secondary)
-                    Spacer()
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
                     Button("Lấy key miễn phí") {
                         if let url = URL(string: "https://console.fpt.ai") {
                             UIApplication.shared.open(url, options: [:], completionHandler: nil)
@@ -444,6 +456,7 @@ struct SPRootView: View {
                     }
                     .font(.caption)
                     .foregroundColor(.blue)
+                    .fixedSize(horizontal: true, vertical: false)
                 }
             }
         } else if preferences.ttsEngine == "CustomTTS" {
@@ -460,9 +473,10 @@ struct SPRootView: View {
                     .textFieldStyle(RoundedBorderTextFieldStyle())
                     .autocapitalization(.none)
                     .disableAutocorrection(true)
-                Text("Hỗ trợ mọi máy chủ TTS miễn phí chuẩn OpenAI /v1/audio/speech như VieNeu-TTS (nhân bản giọng Thùy Trang) hoặc Piper TTS chạy trên PC / HuggingFace.")
+                Text("Hỗ trợ máy chủ TTS miễn phí chuẩn OpenAI /v1/audio/speech (VieNeu-TTS clone giọng Thùy Trang hoặc Piper TTS).")
                     .font(.caption)
                     .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -493,15 +507,17 @@ struct SPRootView: View {
 
                 HStack {
                     Text("AI Provider")
-                    Spacer()
+                        .fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 8)
                     Picker(preferences.selectedAI, selection: $preferences.selectedAI) {
                         Text("Gemini (Free)").tag("Gemini")
                         Text("Groq (Free)").tag("Groq")
                         Text("OpenRouter (Free)").tag("OpenRouter")
                         Text("ChatGPT (OpenAI)").tag("ChatGPT")
-                        Text("Custom OpenAI API").tag("Custom")
+                        Text("Custom OpenAI").tag("Custom")
                     }
                     .pickerStyle(MenuPickerStyle())
+                    .lineLimit(1)
                 }
 
                 Divider()

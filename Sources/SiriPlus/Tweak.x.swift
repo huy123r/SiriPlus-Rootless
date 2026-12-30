@@ -651,7 +651,9 @@ class AFConnectionHook: ClassHook<AFConnection> {
         }
         guard HeySiriBridgeCoordinator.shared.tryClaimHandoff() else { return }
         NSLog("[SiriPlus] Intercepted Hey Siri voice activation — handing off to Vietnamese Whisper/Gemini orb")
-        VietnameseSpeaker.shared.stop()
+        if Bundle.main.bundleIdentifier == "com.apple.springboard" {
+            VietnameseSpeaker.shared.stop()
+        }
         HeySiriBridgeCoordinator.shared.postSpringBoardListenNotification(delay: delay)
     }
 

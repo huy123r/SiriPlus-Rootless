@@ -150,6 +150,9 @@ final class ManagedAPI {
             }
             chat.append(["role": normalizedRole, "parts": [["text": message]]])
             chat.append(["role": "model", "parts": [["text": replyText]]])
+            if chat.count > 24 {
+                chat.removeSubrange(2..<(chat.count - 20))
+            }
         }
 
         if let functionCall = firstPart["functionCall"] as? [String: Any],

@@ -896,6 +896,12 @@ enum SiriPlusFunctions {
             return trimmed
         }
 
+        // Cap raw file read size to prevent SpringBoard OOM crashes on huge binary/video files
+        let fileSize = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        if fileSize > 10_000_000 {
+            return "Tệp '\(url.lastPathComponent)' quá lớn (\(fileSize / 1_048_576) MB), không thể đọc trực tiếp dạng văn bản."
+        }
+
         guard let data = try? Data(contentsOf: url) else {
             return "Không thể đọc tệp '\(url.lastPathComponent)'."
         }
@@ -919,9 +925,9 @@ enum SiriPlusFunctions {
         let trimmed = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
         let fm = FileManager.default
 
-        // Direct path inside /var/mobile or /tmp (standardized to block '..' traversal)
+        // Direct path inside /var/mobile or /tmp (resolve symlinks & '..' to prevent traversal outside sandbox)
         if trimmed.hasPrefix("/") {
-            let stdPath = URL(fileURLWithPath: trimmed).standardizedFileURL.path
+            let stdPath = URL(fileURLWithPath: trimmed).resolvingSymlinksInPath().standardizedFileURL.path
             if (stdPath.hasPrefix("/var/mobile/") || stdPath.hasPrefix("/tmp/")) && fm.fileExists(atPath: stdPath) {
                 return readFileContent(at: URL(fileURLWithPath: stdPath))
             }

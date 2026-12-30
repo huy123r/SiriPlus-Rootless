@@ -16,10 +16,10 @@ private final class SiriPlusPassThroughWindow: UIWindow {
         if isPanelPresented {
             return hit
         }
-        if let orb = floatingOrb, hit === orb || hit.isDescendant(of: orb) {
+        if let orb = floatingOrb, !orb.isHidden, orb.alpha > 0.01, (hit === orb || hit.isDescendant(of: orb)) {
             return hit
         }
-        if let pill = floatingStatusPill, !pill.isHidden, hit === pill || hit.isDescendant(of: pill) {
+        if let pill = floatingStatusPill, !pill.isHidden, pill.alpha > 0.01, (hit === pill || hit.isDescendant(of: pill)) {
             return hit
         }
         return nil
@@ -258,6 +258,34 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
         setupKeyboardObservers()
         bindSpeakerTelemetry()
         loadPersistedConversationPreview()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        clampOrbInsideVisibleBounds()
+    }
+
+    private func clampOrbInsideVisibleBounds() {
+        let b = view.bounds
+        guard b.width > 80, b.height > 80 else { return }
+        let halfW = orbContainer.bounds.width * 0.5
+        let halfH = orbContainer.bounds.height * 0.5
+        let minX = halfW + 12
+        let maxX = max(minX, b.width - halfW - 12)
+        let minY = max(view.safeAreaInsets.top + halfH + 10, halfH + 24)
+        let maxY = max(minY, b.height - view.safeAreaInsets.bottom - halfH - 16)
+
+        var c = orbContainer.center
+        let clampedX = min(max(c.x, minX), maxX)
+        let clampedY = min(max(c.y, minY), maxY)
+        if abs(c.x - clampedX) > 1.0 || abs(c.y - clampedY) > 1.0 {
+            c.x = clampedX
+            c.y = clampedY
+            orbContainer.center = c
+            if !orbStatusPill.isHidden {
+                repositionOrbStatusPill()
+            }
+        }
     }
 
     deinit {
@@ -590,8 +618,11 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
         if gesture.state == .ended || gesture.state == .cancelled {
             let bounds = view.bounds
             let halfW = orbContainer.bounds.width * 0.5
+            let halfH = orbContainer.bounds.height * 0.5
             let snapX: CGFloat = (center.x < bounds.midX) ? (halfW + 14) : (bounds.width - halfW - 14)
-            let clampedY = min(max(center.y, 82), bounds.height - 100)
+            let minY = max(view.safeAreaInsets.top + halfH + 10, halfH + 24)
+            let maxY = max(minY, bounds.height - view.safeAreaInsets.bottom - halfH - 16)
+            let clampedY = min(max(center.y, minY), maxY)
             OrbHapticsManager.shared.playDragSnap()
             UIView.animate(
                 withDuration: 0.34,
@@ -1480,7 +1511,7 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
             self.statusLabel.text = "Đang nghe 0:00 · Chạm để gửi"
 
             self.recordingMeterTimer?.invalidate()
-            self.recordingMeterTimer = Timer.scheduledTimer(withTimeInterval: 0.06, repeats: true) { [weak self] _ in
+            let timer = Timer(timeInterval: 0.06, repeats: true) { [weak self] _ in
                 guard let self = self, self.isRecording, let rec = self.audioRecorder else { return }
                 rec.updateMeters()
                 let db = rec.averagePower(forChannel: 0)
@@ -1528,6 +1559,8 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
                     self.stopAndSendRecording()
                 }
             }
+            RunLoop.main.add(timer, forMode: .common)
+            self.recordingMeterTimer = timer
         } catch {
             if handsFreeOrb && retryAttempt < 2 {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in

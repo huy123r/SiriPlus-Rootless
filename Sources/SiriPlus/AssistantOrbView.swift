@@ -228,11 +228,15 @@ final class AssistantOrbView: UIView {
             slowEnv = 0
             syllableFlash = 0
             superellipseN = 2.0
+            lensContainer.transform = .identity
             stopDisplayLink()
             stopMotion()
             updateGeometry()
             renderMetalFrame()
         } else {
+            if newState != .listening && lensContainer.transform != .identity {
+                lensContainer.transform = .identity
+            }
             startDisplayLink()
             startMotionIfNeeded()
             if newState == .error {
