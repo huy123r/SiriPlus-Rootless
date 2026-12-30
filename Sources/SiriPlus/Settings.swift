@@ -41,7 +41,7 @@ struct Settings {
     var fptApiKey: String = ""
     var fptVoice: String = "banmai"            // "banmai", "linhsan", "myan"
     var geminiTTSVoice: String = "Vindemiatrix" // "Vindemiatrix", "Sulafat", "Aoede", "Leda"
-    var geminiTTSModel: String = "gemini-2.5-flash-preview-tts"
+    var geminiTTSModel: String = "gemini-3.8-flash-tts"
     var speechRate: Double = 1.00
     var showFloatingButton: Bool = true
 
@@ -99,7 +99,7 @@ struct Settings {
         self.fptApiKey = (dictionary["fptApiKey"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         self.fptVoice = Settings.nonEmpty(dictionary["fptVoice"] as? String, fallback: "banmai")
         self.geminiTTSVoice = Settings.nonEmpty(dictionary["geminiTTSVoice"] as? String, fallback: "Vindemiatrix")
-        self.geminiTTSModel = Settings.nonEmpty(dictionary["geminiTTSModel"] as? String, fallback: "gemini-2.5-flash-preview-tts")
+        self.geminiTTSModel = Settings.nonEmpty(dictionary["geminiTTSModel"] as? String, fallback: "gemini-3.8-flash-tts")
         self.speechRate = min(1.5, max(0.75, dictionary["speechRate"] as? Double ?? 1.00))
         self.showFloatingButton = dictionary["showFloatingButton"] as? Bool ?? true
 
@@ -181,12 +181,12 @@ struct Settings {
             let toolGuide = includeDeviceTools
                 ? """
 
-                Nguyên tắc quan trọng:
-                - Khi người dùng hỏi thời khóa biểu, lịch học, tài liệu hoặc ảnh đã nạp: BẮT BUỘC đối chiếu đúng nguyên văn phần [KHO DỮ LIỆU CÁ NHÂN ĐÃ NẠP] bên dưới (hoặc gọi `read_personal_document`), tuyệt đối không tự bịa môn học hay thông tin không có trong tài liệu.
+                Nguyên tắc bộ não cá nhân & công cụ:
+                - Toàn bộ phần [GHI CHÚ CÁ NHÂN] và [BỘ NÃO DỮ LIỆU CÁ NHÂN] bên dưới là bộ não trí tuệ riêng của bạn do người dùng cung cấp (chứa thời khóa biểu, thông tin cá nhân, ảnh chụp, tài liệu TXT/PDF...). Mọi câu hỏi dù trực tiếp hay gián tiếp (ví dụ hỏi ngày mai học gì, ai là giáo viên chủ nhiệm, lớp nào, nội dung tài liệu, thông tin cá nhân...) BẮT BUỘC phải tra cứu và trả lời chính xác từ bộ não cá nhân này, tuyệt đối không tự bịa thêm.
                 - Khi hỏi thời tiết hoặc nhiệt độ ("hôm nay", "tại đây", hoặc tên thành phố): BẮT BUỘC gọi `get_weather`, tuyệt đối không gọi `open_maps`.
                 - Khi nhờ mở ứng dụng (YouTube, Zalo, Facebook, Cài đặt...): BẮT BUỘC gọi `open_app`.
-                - Khi người dùng chia sẻ thông tin cá nhân cần ghi nhớ: gọi `save_personal_note`.
-                - Khi cần tra cứu kiến thức thực tế: gọi `web_search`.
+                - Khi người dùng chia sẻ thông tin cá nhân muốn bạn ghi nhớ lâu dài: gọi `save_personal_note`.
+                - Khi cần tra cứu kiến thức thực tế bên ngoài: gọi `web_search`.
                 """
                 : ""
 

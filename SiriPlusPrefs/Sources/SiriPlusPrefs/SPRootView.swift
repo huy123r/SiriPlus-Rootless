@@ -15,6 +15,7 @@ struct SPRootView: View {
     @ObservedObject var preferences = SPPreferenceStorage.shared
     @State private var activeAlert: SPRootAlert?
     @State private var showTutorialSheet = false
+    @State private var ttsDiagnosticStatus: String = ""
 
     private var temperatureIcon: String {
         if preferences.temperature <= 0.3 {
@@ -52,16 +53,16 @@ struct SPRootView: View {
                         }
                     }
 
-                    // 3. Mục riêng: Kho Dữ Liệu Cá Nhân (Nạp Ảnh, TXT, PDF để AI phân tích & đọc nghe)
+                    // 3. Kho Dữ Liệu Cá Nhân — Bộ não trí tuệ riêng của AI
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
-                            Image(systemName: "folder.badge.plus")
+                            Image(systemName: "brain.head.profile")
                                 .foregroundColor(.blue)
-                            Text("Kho Dữ Liệu Cá Nhân (Ảnh, TXT, PDF)")
+                            Text("Kho Dữ Liệu Cá Nhân (Bộ não AI)")
                                 .fontWeight(.semibold)
                         }
 
-                        Text("Nạp thời khóa biểu, hình ảnh hoặc tệp TXT/PDF vào kho cá nhân để AI phân tích chính xác và đọc cho bạn nghe bất cứ lúc nào.")
+                        Text("Đây là bộ não trí tuệ riêng của SiriPlus. Mọi ảnh, tệp TXT/PDF và ghi chú bạn nạp vào đây sẽ được AI ghi nhớ lâu dài và tự động sử dụng để trả lời đúng thông tin của riêng bạn.")
                             .font(.caption)
                             .foregroundColor(.secondary)
 
@@ -290,9 +291,50 @@ struct SPRootView: View {
                         .font(.subheadline)
                 }
                 Slider(value: $preferences.speechRate, in: 0.75...1.40, step: 0.05)
+
+                Button(action: {
+                    ttsDiagnosticStatus = "Đang kiểm tra giọng đọc..."
+                    SPNotificationManager.postNotification(name: "com.uckermark.siriplus")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                        SPNotificationManager.postNotification(name: "com.uckermark.siriplus/test_voice")
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                        refreshTTSStatus()
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) {
+                        refreshTTSStatus()
+                    }
+                }) {
+                    HStack {
+                        Image(systemName: "play.circle.fill")
+                        Text("Nghe thử giọng đọc ngay")
+                            .fontWeight(.medium)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 9)
+                    .background(Color.green.opacity(0.16))
+                    .foregroundColor(.green)
+                    .cornerRadius(10)
+                }
+
+                if !ttsDiagnosticStatus.isEmpty {
+                    Text(ttsDiagnosticStatus)
+                        .font(.caption)
+                        .foregroundColor(ttsDiagnosticStatus.contains("Hoạt động tốt") ? .green : .orange)
+                }
             }
         }
+        .onAppear {
+            refreshTTSStatus()
+        }
         .modifier(SPElementStyle())
+    }
+
+    private func refreshTTSStatus() {
+        let path = ObjCBridge.getRootPath("/var/mobile/Library/Preferences/SiriPlusData/tts_status.txt")
+        if let txt = try? String(contentsOfFile: path, encoding: .utf8) {
+            ttsDiagnosticStatus = txt.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
     }
 
     @ViewBuilder
@@ -350,7 +392,11 @@ struct SPRootView: View {
                     }
                     .pickerStyle(MenuPickerStyle())
                 }
-                Text("Dùng Gemini API Key miễn phí đã lưu (chạy bình thường ngay cả khi chat bằng Groq). Nếu chưa có key Gemini sẽ tự phát giọng Google nguyên bản.")
+                SecureField("Dán Gemini API Key (aistudio.google.com)", text: $preferences.geminiApiKey)
+                    .textFieldStyle(RoundedBorderTextFieldStyle())
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                Text("Tự động đồng bộ với Gemini API Key (dùng được ngay cả khi chat bằng Groq). Tự dò mô hình TTS mới nhất của Google.")
                     .font(.caption)
                     .foregroundColor(.secondary)
             }

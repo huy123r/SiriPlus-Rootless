@@ -524,20 +524,10 @@ enum SiriPlusFunctions {
             }
         }
 
-        // 2. Direct Grounded Personal Data / Timetable / File Q&A (prevents hallucination on saved TKB.txt / PDF / Images!)
-        if settings.brainMemoryAllowed && !PersonalDataStore.shared.documentsSnapshot.isEmpty {
-            let docTriggers = [
-                "thoi khoa bieu", "tkb", "lich hoc", "tiet hoc", "hoc mon gi", "mon hoc",
-                "noi dung tep", "noi dung file", "tom tat tep", "tom tat file", "phan tich tep", "phan tich file",
-                "doc tep", "doc file", "tai lieu da luu", "anh da luu", "kho du lieu"
-            ]
-            let explicitDocAsk = docTriggers.contains(where: { norm.contains($0) })
+        // 2. Personal Brain Grounded Retrieval (always reloads fresh data; matches explicit AND implicit questions!)
+        if settings.brainMemoryAllowed {
             if let matchedDoc = PersonalDataStore.shared.findDocument(matching: rawPrompt) {
-                let normStem = normalizeSearchText((matchedDoc.title as NSString).deletingPathExtension)
-                let mentionsTitle = normStem.count >= 2 && norm.contains(normStem)
-                if explicitDocAsk || mentionsTitle {
-                    return .personalDocument(matchedDoc)
-                }
+                return .personalDocument(matchedDoc)
             }
         }
 

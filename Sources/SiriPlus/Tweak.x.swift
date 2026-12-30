@@ -70,6 +70,21 @@ final class SiriPlus: Tweak {
             .deliverImmediately
         )
 
+        CFNotificationCenterAddObserver(
+            center,
+            observer,
+            { _, _, _, _, _ in
+                guard Bundle.main.bundleIdentifier == "com.apple.springboard" else { return }
+                DispatchQueue.main.async {
+                    PreferenceManager.shared.updatePreferences()
+                    VietnameseSpeaker.shared.speak("Xin chào, đây là giọng đọc kiểm tra của SiriPlus. Rất vui được đồng hành cùng bạn!")
+                }
+            },
+            "com.uckermark.siriplus/test_voice" as CFString,
+            nil,
+            .deliverImmediately
+        )
+
         if Bundle.main.bundleIdentifier == "com.apple.springboard" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
                 SiriPlusOverlayManager.shared.installIfNeeded()
@@ -103,6 +118,7 @@ enum SiriPlusEngine {
             }
         }
 
+        PreferenceManager.shared.updatePreferences()
         let settings = PreferenceManager.shared.preferences
 
         // Deterministic Vietnamese Intent Guard for App Launch, Grounded Timetable/Document Q&A, and Live Weather
@@ -202,6 +218,7 @@ enum SiriPlusEngine {
     }
 
     static func runVietnameseVoice(audioData: Data, imageData: Data? = nil, fileAttachment: (name: String, content: String)? = nil) -> (transcript: String?, reply: String) {
+        PreferenceManager.shared.updatePreferences()
         let settings = PreferenceManager.shared.preferences
         let activeBackend = settings.getModel()
 
@@ -291,6 +308,7 @@ enum SiriPlusEngine {
     }
 
     static func requestVisionCompletion(prompt: String, imageData: Data) throws -> AICompletionResult {
+        PreferenceManager.shared.updatePreferences()
         let settings = PreferenceManager.shared.preferences
         let activeBackend = settings.getModel()
         switch activeBackend {

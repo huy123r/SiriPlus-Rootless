@@ -276,24 +276,34 @@ final class PersonalDataStore {
     }
 
     func findDocument(matching query: String) -> SavedDocumentItem? {
+        reload()
         let snapshot = documentsSnapshot
         guard !snapshot.isEmpty else { return nil }
         let normQuery = SiriPlusFunctions.normalizeSearchText(query)
         guard !normQuery.isEmpty else { return snapshot.first }
 
-        // Special high-priority timetable/schedule matching (covers TKB, thời khóa biểu, lịch học, môn học ngày mai...)
-        let timetableKeywords = ["thoi khoa bieu", "tkb", "lich hoc", "tiet hoc", "hoc mon gi", "mon gi", "tiet 1", "tiet 2"]
-        let isAskingTimetable = timetableKeywords.contains(where: { normQuery.contains($0) })
-        if isAskingTimetable {
+        // High-priority schedule/school/personal-brain cues (covers implicit questions like "ngày mai học môn gì", "ai là giáo viên chủ nhiệm", "thứ năm có tiết gì"!)
+        let timetableKeywords = [
+            "thoi khoa bieu", "tkb", "lich hoc", "tiet hoc", "hoc mon", "mon gi", "mon nao",
+            "tiet 1", "tiet 2", "tiet 3", "tiet 4", "tiet 5", "giao vien", "chu nhiem",
+            "thu hai", "thu ba", "thu tu", "thu nam", "thu sau", "thu bay", "lop "
+        ]
+        if timetableKeywords.contains(where: { normQuery.contains($0) }) {
             if let tkbDoc = snapshot.first(where: { doc in
                 let t = SiriPlusFunctions.normalizeSearchText(doc.title)
-                let c = SiriPlusFunctions.normalizeSearchText(String(doc.extractedContent.prefix(600)))
+                let c = SiriPlusFunctions.normalizeSearchText(String(doc.extractedContent.prefix(2000)))
                 return t.contains("tkb") || t.contains("thoi khoa bieu") || t.contains("lich hoc")
-                    || c.contains("thoi khoa bieu") || c.contains("tiet 1")
+                    || c.contains("thoi khoa bieu") || c.contains("tiet 1") || c.contains("giao vien chu nhiem")
             }) {
                 return tkbDoc
             }
         }
+
+        let stopWords: Set<String> = [
+            "toi", "minh", "ban", "cua", "cho", "hay", "hay", "biet", "la", "gi", "nao",
+            "co", "khong", "ve", "trong", "nay", "mai", "hom", "ngay", "nhung", "cac", "mot", "voi"
+        ]
+        let queryTokens = Set(normQuery.split(separator: " ").map(String.init).filter { $0.count >= 2 && !stopWords.contains($0) })
 
         var best: SavedDocumentItem?
         var bestScore: Double = 0.0
@@ -302,7 +312,7 @@ final class PersonalDataStore {
             let normTitle = SiriPlusFunctions.normalizeSearchText(item.title)
             let normStem = SiriPlusFunctions.normalizeSearchText((item.title as NSString).deletingPathExtension)
             let normSummary = SiriPlusFunctions.normalizeSearchText(item.summary)
-            let normContent = SiriPlusFunctions.normalizeSearchText(String(item.extractedContent.prefix(2000)))
+            let normContent = SiriPlusFunctions.normalizeSearchText(String(item.extractedContent.prefix(4000)))
 
             if normTitle == normQuery || normStem == normQuery {
                 return item
@@ -313,15 +323,19 @@ final class PersonalDataStore {
             } else if normSummary.contains(normQuery) {
                 score = max(score, 0.86)
             } else if normContent.contains(normQuery) {
-                score = max(score, 0.80)
-            } else {
-                let queryWords = Set(normQuery.split(separator: " ").map(String.init).filter { $0.count >= 2 })
+                score = max(score, 0.82)
+            } else if !queryTokens.isEmpty {
                 let titleWords = Set(normStem.split(separator: " ").map(String.init).filter { $0.count >= 2 })
                 if !titleWords.isEmpty {
-                    let overlap = Double(queryWords.intersection(titleWords).count) / Double(titleWords.count)
-                    if overlap >= 0.5 {
-                        score = max(score, 0.80 + overlap * 0.14)
+                    let titleOverlap = Double(queryTokens.intersection(titleWords).count) / Double(titleWords.count)
+                    if titleOverlap >= 0.5 {
+                        score = max(score, 0.80 + titleOverlap * 0.14)
                     }
+                }
+                // Content token hit: catches implicit questions referencing facts inside any saved document
+                let contentHits = queryTokens.filter { normContent.contains($0) }.count
+                if contentHits >= 2 && Double(contentHits) / Double(queryTokens.count) >= 0.45 {
+                    score = max(score, 0.78)
                 }
             }
 
@@ -330,7 +344,7 @@ final class PersonalDataStore {
                 best = item
             }
         }
-        return bestScore >= 0.72 ? best : nil
+        return bestScore >= 0.74 ? best : nil
     }
 
     // MARK: - Persistent Conversation History
@@ -356,9 +370,10 @@ final class PersonalDataStore {
         saveJSON(_history, to: historyFile)
     }
 
-    // MARK: - Full Grounded System Prompt Injection (Up to 6,000 chars inline so files like TKB.txt are NEVER truncated!)
+    // MARK: - Full Personal Brain Context Injection (Always reloads fresh data, embeds up to 16,000 chars!)
 
     func buildPromptContext() -> String {
+        reload()
         lock.lock()
         let noteSnap = _notes
         let docSnap = _documents
@@ -374,17 +389,17 @@ final class PersonalDataStore {
 
         if !docSnap.isEmpty {
             var docLines: [String] = []
-            var inlineBudget = 12000
-            for item in docSnap.prefix(10) {
+            var inlineBudget = 16000
+            for item in docSnap.prefix(12) {
                 let kindLabel = (item.kind == "image") ? "Ảnh" : "Tệp"
-                if item.extractedContent.count <= 6000 && item.extractedContent.count <= inlineBudget {
+                if item.extractedContent.count <= 8000 && item.extractedContent.count <= inlineBudget {
                     docLines.append("--- [\(kindLabel)] \(item.title) (nạp lúc \(item.createdAt)) ---\n\(item.extractedContent)")
                     inlineBudget -= item.extractedContent.count
                 } else {
                     docLines.append("- [\(kindLabel)] \(item.title) (tóm tắt: \(item.summary) — gọi công cụ read_personal_document để đọc toàn bộ)")
                 }
             }
-            sections.append("[KHO DỮ LIỆU CÁ NHÂN ĐÃ NẠP (ẢNH / TỆP TXT / PDF)]:\n" + docLines.joined(separator: "\n\n"))
+            sections.append("[BỘ NÃO DỮ LIỆU CÁ NHÂN — ẢNH & TỆP NGƯỜI DÙNG CUNG CẤP]:\n" + docLines.joined(separator: "\n\n"))
         }
 
         if !histSnap.isEmpty {

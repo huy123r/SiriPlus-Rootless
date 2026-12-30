@@ -73,7 +73,7 @@ final class SPPreferenceStorage: ObservableObject {
     @Published(key: "fptApiKey", registry: kSiriPlusPrefsRegistry) var fptApiKey: String = ""
     @Published(key: "fptVoice", registry: kSiriPlusPrefsRegistry) var fptVoice: String = "banmai"
     @Published(key: "geminiTTSVoice", registry: kSiriPlusPrefsRegistry) var geminiTTSVoice: String = "Vindemiatrix"
-    @Published(key: "geminiTTSModel", registry: kSiriPlusPrefsRegistry) var geminiTTSModel: String = "gemini-2.5-flash-preview-tts"
+    @Published(key: "geminiTTSModel", registry: kSiriPlusPrefsRegistry) var geminiTTSModel: String = "gemini-3.8-flash-tts"
     @Published(key: "speechRate", registry: kSiriPlusPrefsRegistry) var speechRate: Double = 1.00
     @Published(key: "showFloatingButton", registry: kSiriPlusPrefsRegistry) var showFloatingButton: Bool = true
 

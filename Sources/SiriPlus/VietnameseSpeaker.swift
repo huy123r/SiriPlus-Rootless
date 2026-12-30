@@ -1,12 +1,14 @@
 import Foundation
 import AVFoundation
+import SiriPlusC
 
 final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
     static let shared = VietnameseSpeaker()
 
-    // Live audio telemetry callbacks for the floating SiriPlus orb (0.0 ... 1.0)
+    // Live audio & status telemetry callbacks for the floating SiriPlus orb and status bar
     var onAudioLevelChanged: ((Float) -> Void)?
     var onSpeakingStateChanged: ((Bool) -> Void)?
+    var onTTSStatusChanged: ((String) -> Void)?
 
     private let synthesizer = AVSpeechSynthesizer()
     private let workerQueue = DispatchQueue(label: "com.uckermark.siriplus.tts", qos: .userInitiated)
@@ -14,10 +16,12 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
     private let lock = NSLock()
 
     private var audioPlayer: AVAudioPlayer?
+    private var activeTempAudioURL: URL?
     private var meterTimer: Timer?
     private var generation: Int = 0
     private var playbackSemaphore: DispatchSemaphore?
     private var isPlayingOnlineAudio: Bool = false
+    private var discoveredGeminiTTSModel: String?
 
     var isCurrentlySpeaking: Bool {
         lock.lock()
@@ -51,6 +55,10 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
                 player.stop()
                 self.audioPlayer = nil
             }
+            if let tmp = self.activeTempAudioURL {
+                try? FileManager.default.removeItem(at: tmp)
+                self.activeTempAudioURL = nil
+            }
             self.onAudioLevelChanged?(0.0)
             self.onSpeakingStateChanged?(false)
         }
@@ -60,6 +68,8 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
         let cleaned = sanitizeForSpeech(rawText)
         guard !cleaned.isEmpty else { return }
 
+        // Always reload preferences directly from disk so newly pasted TTS API keys take effect immediately!
+        PreferenceManager.shared.updatePreferences()
         let settings = PreferenceManager.shared.preferences
         let engineMode = settings.ttsEngine
         let rate = Float(settings.speechRate)
@@ -71,6 +81,7 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
         lock.unlock()
 
         if engineMode == "iOS" {
+            reportTTSStatus("Đang dùng giọng iOS Ngoại tuyến (Linh)")
             speakOfflineIOS(cleaned, rateMultiplier: rate)
             return
         }
@@ -81,62 +92,100 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
                 self.setOnlineSpeaking(false, generation: currentGen)
             }
 
-            // 1. EverAI V2.0 Official API (exact voice "Thùy Trang" vi_female_thuytrang_mb — gentle, expressive, natural!)
-            let everaiKey = settings.everaiApiKey
-            if engineMode == "EverAI" && !everaiKey.isEmpty {
-                if let mp3Data = self.fetchEverAITTS(
-                    text: cleaned,
-                    apiKey: everaiKey,
-                    voiceCode: settings.everaiVoiceCode,
-                    modelID: settings.everaiModel,
-                    speedRate: Double(rate),
-                    generation: currentGen
-                ) {
-                    guard self.isCurrent(currentGen) else { return }
-                    if self.playViaAVAudioPlayer(data: mp3Data, rate: 1.0, generation: currentGen) {
-                        self.deactivateAudioSession(generation: currentGen)
-                        return
+            var fallbackReason: String? = nil
+
+            // 1. EverAI Official V2.0 API (Thùy Trang vi_female_thuytrang_mb)
+            if engineMode == "EverAI" {
+                let everaiKey = settings.everaiApiKey
+                if everaiKey.isEmpty {
+                    fallbackReason = "EverAI: Chưa dán EverAI API Key"
+                } else {
+                    let result = self.fetchEverAITTS(
+                        text: cleaned,
+                        apiKey: everaiKey,
+                        voiceCode: settings.everaiVoiceCode,
+                        modelID: settings.everaiModel,
+                        speedRate: Double(rate),
+                        generation: currentGen
+                    )
+                    if let mp3Data = result.data {
+                        guard self.isCurrent(currentGen) else { return }
+                        self.reportTTSStatus("EverAI (\(settings.everaiVoiceCode)): Hoạt động tốt")
+                        if self.playViaAVAudioPlayer(data: mp3Data, fileExt: "mp3", rate: 1.0, generation: currentGen) {
+                            self.deactivateAudioSession(generation: currentGen)
+                            return
+                        }
+                        fallbackReason = "EverAI: Không phát được tệp MP3 trả về"
+                    } else {
+                        fallbackReason = result.error ?? "EverAI: Lỗi kết nối API"
                     }
                 }
             }
 
-            // 2. FPT.AI Neural Vietnamese v5 (Ban Mai / Linh San / Mỹ An — 100k free chars/month)
-            let fptKey = settings.fptApiKey
-            if engineMode == "FPTNeural" && !fptKey.isEmpty {
-                if let mp3Data = self.fetchFPTTTS(
-                    text: cleaned,
-                    apiKey: fptKey,
-                    voice: settings.fptVoice,
-                    rate: rate,
-                    generation: currentGen
-                ) {
-                    guard self.isCurrent(currentGen) else { return }
-                    if self.playViaAVAudioPlayer(data: mp3Data, rate: 1.0, generation: currentGen) {
-                        self.deactivateAudioSession(generation: currentGen)
-                        return
+            // 2. FPT.AI Neural Vietnamese v5 (Ban Mai / Linh San / Mỹ An)
+            if engineMode == "FPTNeural" {
+                let fptKey = settings.fptApiKey
+                if fptKey.isEmpty {
+                    fallbackReason = "FPT.AI: Chưa dán FPT.AI API Key"
+                } else {
+                    let result = self.fetchFPTTTS(
+                        text: cleaned,
+                        apiKey: fptKey,
+                        voice: settings.fptVoice,
+                        rate: rate,
+                        generation: currentGen
+                    )
+                    if let mp3Data = result.data {
+                        guard self.isCurrent(currentGen) else { return }
+                        self.reportTTSStatus("FPT.AI (\(settings.fptVoice)): Hoạt động tốt")
+                        if self.playViaAVAudioPlayer(data: mp3Data, fileExt: "mp3", rate: 1.0, generation: currentGen) {
+                            self.deactivateAudioSession(generation: currentGen)
+                            return
+                        }
+                        fallbackReason = "FPT.AI: Không phát được tệp MP3 trả về"
+                    } else {
+                        fallbackReason = result.error ?? "FPT.AI: Lỗi kết nối API"
                     }
                 }
             }
 
-            // 3. Google Gemini 2.5 Studio Neural Female (Vindemiatrix / Sulafat / Aoede / Leda — free tier, real neural voice, zero pitch shift!)
-            // Runs when selected OR as automatic high-quality neural fallback if EverAI/FPT key is unset and user has saved a Gemini key.
-            let geminiKey = settings.apiKey(for: "Gemini")
-            if (engineMode == "GeminiNeural" || engineMode == "EverAI" || engineMode == "FPTNeural") && !geminiKey.isEmpty {
-                if let wavData = self.fetchGeminiNeuralFemaleTTS(
-                    text: cleaned,
-                    apiKey: geminiKey,
-                    model: settings.geminiTTSModel,
-                    voiceName: settings.geminiTTSVoice
-                ) {
-                    guard self.isCurrent(currentGen) else { return }
-                    if self.playViaAVAudioPlayer(data: wavData, rate: rate, generation: currentGen) {
-                        self.deactivateAudioSession(generation: currentGen)
-                        return
+            // 3. Google Gemini Studio Neural Female (Vindemiatrix / Sulafat / Aoede / Leda)
+            if engineMode == "GeminiNeural" {
+                let geminiKey = settings.apiKey(for: "Gemini")
+                if geminiKey.isEmpty {
+                    fallbackReason = "Gemini Neural: Chưa dán Gemini API Key"
+                } else {
+                    let result = self.fetchGeminiNeuralFemaleTTS(
+                        text: cleaned,
+                        apiKey: geminiKey,
+                        model: settings.geminiTTSModel,
+                        voiceName: settings.geminiTTSVoice,
+                        generation: currentGen
+                    )
+                    if let audioData = result.data {
+                        guard self.isCurrent(currentGen) else { return }
+                        self.reportTTSStatus("Gemini Neural (\(settings.geminiTTSVoice) • \(result.modelUsed ?? "TTS")): Hoạt động tốt")
+                        let ext = (audioData.prefix(4) == Data("RIFF".utf8)) ? "wav" : "mp3"
+                        if self.playViaAVAudioPlayer(data: audioData, fileExt: ext, rate: rate, generation: currentGen) {
+                            self.deactivateAudioSession(generation: currentGen)
+                            return
+                        }
+                        fallbackReason = "Gemini Neural: Không giải mã được âm thanh"
+                    } else {
+                        fallbackReason = result.error ?? "Gemini Neural: Lỗi gọi API"
                     }
                 }
             }
 
-            // 4. Clean Native Google Vietnamese Female Fallback (no pitch distortion, zero API key required)
+            // Report exact reason if an API voice had to fall back to Google Native
+            if let reason = fallbackReason {
+                NSLog("[SiriPlus] TTS fallback -> Google Native (%@)", reason)
+                self.reportTTSStatus("\(reason) → tạm dùng Google")
+            } else if engineMode == "Google" {
+                self.reportTTSStatus("Google Tiếng Việt (Nguyên bản)")
+            }
+
+            // 4. Clean Native Google Vietnamese Fallback (zero API key required, zero pitch distortion)
             guard self.isCurrent(currentGen) else { return }
             let chunks = self.splitIntoSpeechChunks(cleaned, maxLength: 175)
             if !chunks.isEmpty && self.playChunksViaGoogleNative(chunks: chunks, rate: rate, generation: currentGen) {
@@ -146,8 +195,25 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
 
             // 5. Offline iOS Vietnamese Fallback (Linh)
             if self.isCurrent(currentGen) {
+                self.reportTTSStatus("Mất mạng → dùng giọng iOS (Linh)")
                 self.speakOfflineIOS(cleaned, rateMultiplier: rate)
             }
+        }
+    }
+
+    // MARK: - Live Diagnostic Status (Readable in Both Panel and Settings)
+
+    private func reportTTSStatus(_ status: String) {
+        let dirPath = ObjCBridge.getRootPath("/var/mobile/Library/Preferences/SiriPlusData")
+        let dirURL = URL(fileURLWithPath: dirPath, isDirectory: true)
+        try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+        let statusURL = dirURL.appendingPathComponent("tts_status.txt")
+        let fmt = DateFormatter()
+        fmt.dateFormat = "HH:mm:ss"
+        let stamped = "[\(fmt.string(from: Date()))] \(status)"
+        try? stamped.write(to: statusURL, atomically: true, encoding: .utf8)
+        DispatchQueue.main.async {
+            self.onTTSStatusChanged?(status)
         }
     }
 
@@ -160,75 +226,123 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
         modelID: String,
         speedRate: Double,
         generation expectedGen: Int
-    ) -> Data? {
-        guard let url = URL(string: "https://www.everai.vn/api/v1/tts") else { return nil }
+    ) -> (data: Data?, error: String?) {
+        guard let url = URL(string: "https://www.everai.vn/api/v1/tts") else {
+            return (nil, "EverAI: URL không hợp lệ")
+        }
         let roundedSpeed = (min(2.0, max(0.5, speedRate)) * 10.0).rounded() / 10.0
-        let body: [String: Any] = [
-            "input_text": text,
-            "voice_code": voiceCode,
-            "model_id": modelID,
-            "audio_type": "mp3",
-            "bitrate": 128,
-            "speed_rate": roundedSpeed
-        ]
+        let modelAttempts: [String?] = [modelID, nil]
+        var lastError = "EverAI: Không nhận được phản hồi"
 
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.timeoutInterval = 20
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: body, options: [])
+        for candidateModel in modelAttempts {
+            guard isCurrent(expectedGen) else { return (nil, nil) }
 
-        let (data, response, error) = URLSession.shared.synchronousDataTask(with: req)
-        guard error == nil,
-              let http = response as? HTTPURLResponse,
-              (200...299).contains(http.statusCode),
-              let data = data,
-              let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
-              let result = json["result"] as? [String: Any] else {
-            NSLog("[SiriPlus] EverAI POST TTS failed")
-            return nil
-        }
+            var body: [String: Any] = [
+                "response_type": "indirect",
+                "input_text": text,
+                "voice_code": voiceCode,
+                "audio_type": "mp3",
+                "bitrate": 128,
+                "speed_rate": roundedSpeed,
+                "pitch_rate": 1.0
+            ]
+            if let m = candidateModel, !m.isEmpty {
+                body["model_id"] = m
+            }
 
-        if let immediateLink = result["audio_link"] as? String, !immediateLink.isEmpty {
-            return downloadAudioURL(immediateLink, timeout: 15)
-        }
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 20
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: body, options: [])
 
-        guard let requestID = result["request_id"] as? String, !requestID.isEmpty,
-              let pollURL = URL(string: "https://www.everai.vn/api/v1/tts/\(requestID)") else {
-            return nil
-        }
-
-        // Poll GET /api/v1/tts/{request_id} smoothly until audio_link is ready (max ~15s)
-        for _ in 0..<35 {
-            guard isCurrent(expectedGen) else { return nil }
-            Thread.sleep(forTimeInterval: 0.40)
-            guard isCurrent(expectedGen) else { return nil }
-
-            var pollReq = URLRequest(url: pollURL)
-            pollReq.httpMethod = "GET"
-            pollReq.timeoutInterval = 10
-            pollReq.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-
-            let (pData, _, pErr) = URLSession.shared.synchronousDataTask(with: pollReq)
-            guard pErr == nil,
-                  let pData = pData,
-                  let pJson = try? JSONSerialization.jsonObject(with: pData, options: []) as? [String: Any],
-                  let pRes = pJson["result"] as? [String: Any] else {
+            let (data, response, error) = URLSession.shared.synchronousDataTask(with: req)
+            if let error = error {
+                return (nil, "EverAI lỗi mạng: \(error.localizedDescription)")
+            }
+            let httpCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard let data = data,
+                  let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any] else {
+                lastError = "EverAI lỗi HTTP \(httpCode)"
                 continue
             }
 
-            let status = (pRes["status"] as? String ?? "").lowercased()
-            if let link = pRes["audio_link"] as? String, !link.isEmpty,
-               (status == "done" || status == "success" || status == "completed" || status.isEmpty) {
-                return downloadAudioURL(link, timeout: 15)
+            // EverAI returns HTTP 200 with status=0 on errors!
+            let apiStatus = json["status"] as? Int ?? 1
+            if apiStatus == 0 {
+                let errMsg = (json["error_message"] as? String) ?? "Mã lỗi \(json["error_code"] ?? httpCode)"
+                lastError = "EverAI lỗi: \(errMsg)"
+                // Retry once without model_id ONLY if error could be model-related; otherwise fail fast (e.g. Invalid API key)
+                let low = errMsg.lowercased()
+                if low.contains("model") && candidateModel != nil {
+                    continue
+                }
+                return (nil, lastError)
             }
-            if status == "failure" || status == "failed" || status == "error" {
-                NSLog("[SiriPlus] EverAI synthesis failed for request %@", requestID)
-                return nil
+
+            guard let result = json["result"] as? [String: Any] else {
+                lastError = "EverAI: Thiếu dữ liệu result"
+                continue
             }
+
+            if let immediateLink = result["audio_link"] as? String, !immediateLink.isEmpty {
+                if let audio = downloadEverAIAudio(immediateLink, apiKey: apiKey) {
+                    return (audio, nil)
+                }
+                return (nil, "EverAI: Không tải được tệp âm thanh")
+            }
+
+            guard let requestID = result["request_id"] as? String, !requestID.isEmpty,
+                  let pollURL = URL(string: "https://www.everai.vn/api/v1/tts/\(requestID)") else {
+                return (nil, "EverAI: Không nhận được request_id")
+            }
+
+            // Poll GET /api/v1/tts/{request_id} smoothly until audio_link is ready (max ~18s)
+            for _ in 0..<45 {
+                guard isCurrent(expectedGen) else { return (nil, nil) }
+                Thread.sleep(forTimeInterval: 0.40)
+                guard isCurrent(expectedGen) else { return (nil, nil) }
+
+                var pollReq = URLRequest(url: pollURL)
+                pollReq.httpMethod = "GET"
+                pollReq.timeoutInterval = 10
+                pollReq.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+
+                let (pData, _, pErr) = URLSession.shared.synchronousDataTask(with: pollReq)
+                guard pErr == nil,
+                      let pData = pData,
+                      let pJson = try? JSONSerialization.jsonObject(with: pData, options: []) as? [String: Any] else {
+                    continue
+                }
+                if (pJson["status"] as? Int ?? 1) == 0 {
+                    let msg = (pJson["error_message"] as? String) ?? "Lỗi kiểm tra trạng thái"
+                    return (nil, "EverAI lỗi: \(msg)")
+                }
+                guard let pRes = pJson["result"] as? [String: Any] else { continue }
+                let status = (pRes["status"] as? String ?? "").lowercased()
+                if let link = pRes["audio_link"] as? String, !link.isEmpty,
+                   (status == "done" || status == "success" || status == "completed" || status.isEmpty) {
+                    if let audio = downloadEverAIAudio(link, apiKey: apiKey) {
+                        return (audio, nil)
+                    }
+                    return (nil, "EverAI: Lỗi tải audio_link")
+                }
+                if status == "failure" || status == "failed" || status == "error" {
+                    return (nil, "EverAI: Tổng hợp giọng đọc thất bại")
+                }
+            }
+            return (nil, "EverAI: Quá thời gian chờ tạo âm thanh")
         }
-        return nil
+        return (nil, lastError)
+    }
+
+    private func downloadEverAIAudio(_ rawLink: String, apiKey: String) -> Data? {
+        let fullURLStr = rawLink.hasPrefix("http") ? rawLink : ("https://www.everai.vn" + (rawLink.hasPrefix("/") ? rawLink : "/\(rawLink)"))
+        if let direct = downloadAudioURL(fullURLStr, timeout: 15, bearerToken: nil) {
+            return direct
+        }
+        return downloadAudioURL(fullURLStr, timeout: 15, bearerToken: apiKey)
     }
 
     // MARK: - 2. FPT.AI Neural Vietnamese TTS v5 (Ban Mai / Linh San / Mỹ An)
@@ -239,14 +353,16 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
         voice: String,
         rate: Float,
         generation expectedGen: Int
-    ) -> Data? {
-        guard text.count >= 3, let url = URL(string: "https://api.fpt.ai/hmi/tts/v5") else { return nil }
-        // Map speechRate (0.8...1.5) to FPT speed (-3...+3)
+    ) -> (data: Data?, error: String?) {
+        guard text.count >= 3, let url = URL(string: "https://api.fpt.ai/hmi/tts/v5") else {
+            return (nil, "FPT.AI: Văn bản quá ngắn")
+        }
         let fptSpeed = max(-3, min(3, Int(((rate - 1.0) * 6.0).rounded())))
 
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.timeoutInterval = 15
+        req.setValue("text/plain; charset=utf-8", forHTTPHeaderField: "Content-Type")
         req.setValue(apiKey, forHTTPHeaderField: "api_key")
         req.setValue(voice, forHTTPHeaderField: "voice")
         req.setValue(String(fptSpeed), forHTTPHeaderField: "speed")
@@ -255,34 +371,47 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
         req.httpBody = text.data(using: .utf8)
 
         let (data, response, error) = URLSession.shared.synchronousDataTask(with: req)
-        guard error == nil,
-              let http = response as? HTTPURLResponse,
-              http.statusCode == 200,
-              let data = data,
-              let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
-              let asyncLink = json["async"] as? String,
-              !asyncLink.isEmpty else {
-            NSLog("[SiriPlus] FPT.AI TTS request failed")
-            return nil
+        if let error = error {
+            return (nil, "FPT.AI lỗi mạng: \(error.localizedDescription)")
+        }
+        let httpCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard let data = data,
+              let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any] else {
+            return (nil, "FPT.AI lỗi HTTP \(httpCode)")
         }
 
-        // FPT.AI generates the MP3 asynchronously at the returned CDN URL within ~0.5–2s
-        for _ in 0..<15 {
-            guard isCurrent(expectedGen) else { return nil }
+        if let errNum = json["error"] as? Int, errNum != 0 {
+            let msg = (json["message"] as? String) ?? "Mã lỗi \(errNum)"
+            return (nil, "FPT.AI lỗi: \(msg)")
+        }
+        if httpCode != 200 {
+            let msg = (json["message"] as? String) ?? "HTTP \(httpCode)"
+            return (nil, "FPT.AI lỗi: \(msg)")
+        }
+
+        guard let asyncLink = json["async"] as? String, !asyncLink.isEmpty else {
+            return (nil, "FPT.AI: Không có đường dẫn âm thanh")
+        }
+
+        for _ in 0..<22 {
+            guard isCurrent(expectedGen) else { return (nil, nil) }
             Thread.sleep(forTimeInterval: 0.35)
-            guard isCurrent(expectedGen) else { return nil }
-            if let mp3 = downloadAudioURL(asyncLink, timeout: 10), mp3.count > 512 {
-                return mp3
+            guard isCurrent(expectedGen) else { return (nil, nil) }
+            if let mp3 = downloadAudioURL(asyncLink, timeout: 10, bearerToken: nil), mp3.count > 512 {
+                return (mp3, nil)
             }
         }
-        return nil
+        return (nil, "FPT.AI: Hết thời gian chờ tệp âm thanh")
     }
 
-    private func downloadAudioURL(_ urlString: String, timeout: TimeInterval) -> Data? {
+    private func downloadAudioURL(_ urlString: String, timeout: TimeInterval, bearerToken: String?) -> Data? {
         guard let url = URL(string: urlString) else { return nil }
         var req = URLRequest(url: url)
         req.httpMethod = "GET"
         req.timeoutInterval = timeout
+        if let token = bearerToken, !token.isEmpty {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
         let (data, response, error) = URLSession.shared.synchronousDataTask(with: req)
         guard error == nil,
               let http = response as? HTTPURLResponse,
@@ -294,22 +423,38 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
         return data
     }
 
-    // MARK: - 3. Google Gemini 2.5 Studio Neural Female TTS (Vindemiatrix / Sulafat / Aoede / Leda)
+    // MARK: - 3. Google Gemini Studio Neural Female TTS (Auto-Discovers Live 2025/2026 TTS Models!)
 
-    private func fetchGeminiNeuralFemaleTTS(text: String, apiKey: String, model: String, voiceName: String) -> Data? {
+    private func fetchGeminiNeuralFemaleTTS(
+        text: String,
+        apiKey: String,
+        model: String,
+        voiceName: String,
+        generation expectedGen: Int
+    ) -> (data: Data?, modelUsed: String?, error: String?) {
         let validVoices: Set<String> = ["Vindemiatrix", "Sulafat", "Aoede", "Leda", "Kore", "Zephyr"]
         let safeVoice = validVoices.contains(voiceName) ? voiceName : "Vindemiatrix"
-        let candidates = model == "gemini-2.5-flash-preview-tts"
-            ? [model, "gemini-3.8-flash-tts"]
-            : [model, "gemini-2.5-flash-preview-tts"]
 
-        let prompt = "Đọc đoạn tiếng Việt sau bằng giọng nữ miền Bắc trẻ trung, nhẹ nhàng, ấm áp, truyền cảm, trôi chảy tự nhiên như đang trò chuyện gần gũi, ngắt nghỉ mềm mại theo dấu câu:\n\n\(text)"
+        // Build deduplicated ordered candidate list (cached live model first, then current 2026 & 2.5 TTS models)
+        var candidates: [String] = []
+        lock.lock()
+        let cached = discoveredGeminiTTSModel
+        lock.unlock()
+        for m in [cached, model, "gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-3.1-flash-tts-preview", "gemini-3.1-flash-tts", "gemini-2.5-flash-preview-tts"] {
+            if let m = m, !m.isEmpty, !candidates.contains(m) {
+                candidates.append(m)
+            }
+        }
 
-        for candidateModel in candidates {
+        let prompt = "Đọc đoạn tiếng Việt sau bằng giọng nữ miền Bắc trẻ trung, nhẹ nhàng, ấm áp, truyền cảm, trôi chảy tự nhiên:\n\n\(text)"
+        var lastError = "Gemini Neural: Không gọi được mô hình TTS"
+        var sawOnlyModelNotFound = true
+
+        func tryModel(_ candidateModel: String) -> (data: Data?, httpCode: Int, errMsg: String?) {
             let encodedModel = candidateModel.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? candidateModel
             let encodedKey = apiKey.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? apiKey
             guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(encodedModel):generateContent?key=\(encodedKey)") else {
-                continue
+                return (nil, 0, "URL không hợp lệ")
             }
 
             let body: [String: Any] = [
@@ -326,20 +471,27 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
 
             var request = URLRequest(url: url)
             request.httpMethod = "POST"
-            request.timeoutInterval = 22
+            request.timeoutInterval = 25
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try? JSONSerialization.data(withJSONObject: body, options: [])
 
             let (data, response, error) = URLSession.shared.synchronousDataTask(with: request)
-            guard error == nil,
-                  let http = response as? HTTPURLResponse,
-                  http.statusCode == 200,
-                  let data = data,
-                  let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
+            if let error = error {
+                return (nil, 0, "Lỗi mạng: \(error.localizedDescription)")
+            }
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard let data = data,
+                  let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any] else {
+                return (nil, code, "HTTP \(code)")
+            }
+            if let errObj = json["error"] as? [String: Any], let msg = errObj["message"] as? String {
+                return (nil, code, msg)
+            }
+            guard code == 200,
                   let cands = json["candidates"] as? [[String: Any]],
                   let content = cands.first?["content"] as? [String: Any],
                   let parts = content["parts"] as? [[String: Any]] else {
-                continue
+                return (nil, code, "Không có dữ liệu âm thanh (HTTP \(code))")
             }
 
             for part in parts {
@@ -348,15 +500,84 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
                    let rawAudio = Data(base64Encoded: b64),
                    rawAudio.count > 256 {
                     let mime = (inlineData["mimeType"] as? String ?? "").lowercased()
-                    if mime.contains("wav") || rawAudio.prefix(4) == Data("RIFF".utf8) {
-                        return rawAudio
+                    if mime.contains("wav") || mime.contains("mp3") || mime.contains("mpeg") || rawAudio.prefix(4) == Data("RIFF".utf8) {
+                        return (rawAudio, 200, nil)
                     }
                     let sampleRate = parseSampleRate(from: mime) ?? 24000
-                    return wrapPCMAsWAV(pcmData: rawAudio, sampleRate: UInt32(sampleRate), channels: 1, bitsPerSample: 16)
+                    return (wrapPCMAsWAV(pcmData: rawAudio, sampleRate: UInt32(sampleRate), channels: 1, bitsPerSample: 16), 200, nil)
+                }
+            }
+            return (nil, code, "Phản hồi không chứa âm thanh")
+        }
+
+        for candidate in candidates {
+            guard isCurrent(expectedGen) else { return (nil, nil, nil) }
+            let res = tryModel(candidate)
+            if let audio = res.data {
+                lock.lock()
+                discoveredGeminiTTSModel = candidate
+                lock.unlock()
+                return (audio, candidate, nil)
+            }
+            if let msg = res.errMsg {
+                lastError = "Gemini TTS (\(candidate)): \(msg)"
+            }
+            // Stop immediately on invalid API key or quota exhaustion (don't hammer 5 models!)
+            if res.httpCode == 401 || res.httpCode == 403 || res.httpCode == 429 {
+                return (nil, nil, lastError)
+            }
+            if res.httpCode != 404 && res.httpCode != 400 {
+                sawOnlyModelNotFound = false
+            }
+        }
+
+        // Auto-discover any live *tts* model available on this Gemini API key if preset names returned 404
+        if sawOnlyModelNotFound && isCurrent(expectedGen) {
+            for discovered in discoverLiveGeminiTTSModels(apiKey: apiKey) where !candidates.contains(discovered) {
+                guard isCurrent(expectedGen) else { return (nil, nil, nil) }
+                let res = tryModel(discovered)
+                if let audio = res.data {
+                    lock.lock()
+                    discoveredGeminiTTSModel = discovered
+                    lock.unlock()
+                    return (audio, discovered, nil)
+                }
+                if let msg = res.errMsg {
+                    lastError = "Gemini TTS (\(discovered)): \(msg)"
                 }
             }
         }
-        return nil
+
+        return (nil, nil, lastError)
+    }
+
+    private func discoverLiveGeminiTTSModels(apiKey: String) -> [String] {
+        let encodedKey = apiKey.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? apiKey
+        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models?key=\(encodedKey)&pageSize=100") else {
+            return []
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.timeoutInterval = 10
+        let (data, response, error) = URLSession.shared.synchronousDataTask(with: req)
+        guard error == nil,
+              let http = response as? HTTPURLResponse,
+              http.statusCode == 200,
+              let data = data,
+              let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
+              let models = json["models"] as? [[String: Any]] else {
+            return []
+        }
+        var found: [String] = []
+        for m in models {
+            guard let fullName = m["name"] as? String else { continue }
+            let shortName = fullName.replacingOccurrences(of: "models/", with: "")
+            let methods = m["supportedGenerationMethods"] as? [String] ?? []
+            if shortName.lowercased().contains("tts") && methods.contains("generateContent") {
+                found.append(shortName)
+            }
+        }
+        return found
     }
 
     private func parseSampleRate(from mime: String) -> Int? {
@@ -419,7 +640,7 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
             }
 
             if let mp3Data = currentData {
-                if playViaAVAudioPlayer(data: mp3Data, rate: rate, generation: expectedGen) {
+                if playViaAVAudioPlayer(data: mp3Data, fileExt: "mp3", rate: rate, generation: expectedGen) {
                     playedAny = true
                 }
             }
@@ -457,15 +678,24 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
         return nil
     }
 
-    // MARK: - Native AVAudioPlayer Playback + 30 FPS Live Orb Metering
+    // MARK: - Reliable File-Backed AVAudioPlayer Playback + 30 FPS Live Orb Metering
 
-    private func playViaAVAudioPlayer(data: Data, rate: Float, generation expectedGen: Int) -> Bool {
+    private func playViaAVAudioPlayer(data: Data, fileExt: String, rate: Float, generation expectedGen: Int) -> Bool {
         let sem = DispatchSemaphore(value: 0)
         var started = false
+
+        // Write to a temporary typed file (.mp3 / .wav) so iOS 15 CoreAudio NEVER fails with OSStatus 'typ?'!
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("siriplus_play_\(UUID().uuidString).\(fileExt)")
+        do {
+            try data.write(to: tempURL, options: .atomic)
+        } catch {
+            return false
+        }
 
         lock.lock()
         guard self.generation == expectedGen else {
             lock.unlock()
+            try? FileManager.default.removeItem(at: tempURL)
             return false
         }
         self.playbackSemaphore = sem
@@ -477,7 +707,12 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
                 try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers, .mixWithOthers])
                 try session.setActive(true, options: [])
 
-                let player = try AVAudioPlayer(data: data)
+                if let oldTmp = self.activeTempAudioURL {
+                    try? FileManager.default.removeItem(at: oldTmp)
+                }
+                self.activeTempAudioURL = tempURL
+
+                let player = try AVAudioPlayer(contentsOf: tempURL)
                 player.delegate = self
                 player.enableRate = true
                 player.rate = min(1.5, max(0.75, rate))
@@ -515,6 +750,10 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
                 self.audioPlayer = nil
                 self.onAudioLevelChanged?(0.0)
             }
+            if self.activeTempAudioURL == tempURL {
+                self.activeTempAudioURL = nil
+            }
+            try? FileManager.default.removeItem(at: tempURL)
         }
 
         lock.lock()
@@ -582,7 +821,7 @@ final class VietnameseSpeaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPla
         }
     }
 
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechSynthesizer) {
         meterTimer?.invalidate()
         meterTimer = nil
         onAudioLevelChanged?(0.0)

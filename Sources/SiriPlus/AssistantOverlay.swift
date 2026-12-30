@@ -272,6 +272,13 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
             self.headerOrb.updateAudioLevel(level)
             self.waveformView.update(level: level, active: level > 0.02, color: self.accentBlue)
         }
+
+        VietnameseSpeaker.shared.onTTSStatusChanged = { [weak self] status in
+            guard let self = self else { return }
+            if !self.isRecording && !self.isBusy {
+                self.statusLabel.text = status
+            }
+        }
     }
 
     private func idleStatusText() -> String {
@@ -350,7 +357,7 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
 
         headerOrb.translatesAutoresizingMaskIntoConstraints = false
 
-        titleLabel.text = "SiriPlus AI"
+        titleLabel.text = "SiriPlus"
         titleLabel.font = .systemFont(ofSize: 16, weight: .semibold)
         titleLabel.textColor = textPrimary
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -616,7 +623,7 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
         dataTableView.delegate = self
         dataTableView.translatesAutoresizingMaskIntoConstraints = false
 
-        dataEmptyLabel.text = "Kho Dữ Liệu Cá Nhân đang trống.\nHãy nạp Ảnh (như Thời khóa biểu), tệp TXT, PDF hoặc ghi chú để AI phân tích, đọc cho bạn nghe và trả lời chính xác bất cứ lúc nào."
+        dataEmptyLabel.text = "Kho Dữ Liệu Cá Nhân (Bộ não AI) đang trống.\nMọi ảnh, tệp TXT/PDF và ghi chú bạn nạp vào đây sẽ được SiriPlus ghi nhớ vĩnh viễn và tự động sử dụng làm kiến thức riêng mỗi khi bạn hỏi."
         dataEmptyLabel.numberOfLines = 0
         dataEmptyLabel.textAlignment = .center
         dataEmptyLabel.font = .systemFont(ofSize: 13)
@@ -1267,7 +1274,7 @@ private final class SiriPlusHostController: UIViewController, UITextFieldDelegat
         if saved.isEmpty {
             appendLog(
                 sender: "SiriPlus",
-                text: "Xin chào! Mình là SiriPlus AI. Bạn có thể bấm nút micro để nói Tiếng Việt, hoặc sang mục Kho Dữ Liệu để nạp ảnh, tệp TXT, PDF cho mình phân tích và đọc nghe nhé.",
+                text: "Xin chào! Mình là SiriPlus. Bạn có thể bấm nút micro để nói Tiếng Việt, hoặc sang mục Kho Dữ Liệu để nạp ảnh, tệp TXT, PDF vào bộ não riêng cho mình ghi nhớ và trả lời chính xác nhé.",
                 isUser: false
             )
         } else {
